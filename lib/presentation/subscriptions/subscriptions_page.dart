@@ -278,7 +278,7 @@ class SubscriptionsPage extends StatelessWidget {
                                 children: [
                                   Text(
                                     s.tapSubToViewConfigs,
-                                    style: TextStyle(
+                                    style: const TextStyle(
                                       fontSize: 12,
                                       color: AppTheme.primaryIndigo,
                                       fontWeight: FontWeight.w600,

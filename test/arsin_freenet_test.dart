@@ -189,18 +189,20 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final controller = AppController();
-    await controller.initialize();
+    await tester.runAsync(() => controller.initialize());
 
     await tester.pumpWidget(
       ArsinFreeNetApp(controller: controller, checkUpdateOnStart: false),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 150));
 
     expect(find.text('ArsinFreeNet'), findsWidgets);
     expect(find.text('متصل نیست'), findsOneWidget);
 
-    await controller.toggleLanguage();
-    await tester.pumpAndSettle();
+    await tester.runAsync(() => controller.toggleLanguage());
+    await tester.pump(const Duration(milliseconds: 150));
     expect(find.text('Disconnected'), findsOneWidget);
+
+    controller.dispose();
   });
 }

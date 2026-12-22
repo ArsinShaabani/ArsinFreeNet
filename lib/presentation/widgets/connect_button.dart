@@ -32,7 +32,31 @@ class _ConnectButtonState extends State<ConnectButton>
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
-    )..repeat();
+    );
+    _syncPulse();
+  }
+
+  @override
+  void didUpdateWidget(covariant ConnectButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncPulse();
+  }
+
+  void _syncPulse() {
+    final shouldPulse = !widget.reduceAnimations &&
+        (widget.state == VpnConnectionState.connected ||
+            widget.state == VpnConnectionState.connecting ||
+            widget.state == VpnConnectionState.disconnecting);
+    if (shouldPulse) {
+      if (!_pulseController.isAnimating) {
+        _pulseController.repeat();
+      }
+    } else {
+      if (_pulseController.isAnimating) {
+        _pulseController.stop();
+        _pulseController.reset();
+      }
+    }
   }
 
   @override

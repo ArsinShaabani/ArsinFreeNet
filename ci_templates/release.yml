@@ -160,13 +160,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          gh release create "$TAG_NAME" all_assets/* \
-            --title "ArsinFreeNet $TAG_NAME" \
-            --notes "## ArsinFreeNet $TAG_NAME
-
-- Bilingual Persian (RTL) & English (LTR) universal VPN client
-- Windows x64 (bundled sing-box $SING_BOX_VERSION)
-- Android Phone & Android TV (Leanback + sing-box + hev-socks5-tunnel)
-- Live subscription catalog with clean config names & last updated dates
-- Automatic in-app GitHub Releases updater with direct download & install" \
-            || gh release upload "$TAG_NAME" all_assets/* --clobber
+          NOTES="ArsinFreeNet $TAG_NAME - Bilingual Persian (RTL) & English (LTR) universal VPN client for Windows x64, Android Phones & Android TV (sing-box $SING_BOX_VERSION, Iran GeoLocation, Smart LAN VPN Share, In-App Auto-Updater)."
+          gh release create "$TAG_NAME" all_assets/* --title "ArsinFreeNet $TAG_NAME" --notes "$NOTES" || gh release upload "$TAG_NAME" all_assets/* --clobber

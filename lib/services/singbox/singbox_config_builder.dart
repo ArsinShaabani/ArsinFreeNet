@@ -2,8 +2,9 @@ import 'dart:convert';
 import '../../models/app_settings.dart';
 import '../../models/vpn_config.dart';
 
-/// Builds a valid sing-box 1.11+ JSON configuration for any supported VpnConfig
-/// with Iran/Region routing presets, DNS options, TLS Fragment, and Clash API telemetry.
+/// Builds a valid sing-box 1.12–1.14+ JSON configuration for any supported VpnConfig
+/// with native typed DNS servers, route.default_domain_resolver, Iran/Region routing,
+/// TLS Fragment, and Clash API telemetry.
 class SingBoxConfigBuilder {
   SingBoxConfigBuilder._();
 
@@ -25,7 +26,16 @@ class SingBoxConfigBuilder {
     required AppSettings settings,
     required bool enableTunInbound,
   }) {
-    final proxyOutbound = buildOutbound(config, settings);
+    final isWireGuard = config.protocol == VpnProtocol.wireguard;
+    final outbounds = <Map<String, dynamic>>[];
+    final endpoints = <Map<String, dynamic>>[];
+
+    if (isWireGuard) {
+      endpoints.add(buildWireGuardEndpoint(config));
+    } else {
+      outbounds.add(buildOutbound(config, settings));
+    }
+    outbounds.add({'type': 'direct', 'tag': 'direct'});
 
     final inbounds = <Map<String, dynamic>>[
       {
@@ -77,35 +87,29 @@ class SingBoxConfigBuilder {
       });
     }
 
-    if (settings.bypassLocalRegion) {
-      final suffixes = _regionBypassSuffixes(settings.region);
-      if (suffixes.isNotEmpty) {
-        routeRules.add({'domain_suffix': suffixes, 'outbound': 'direct'});
-      }
+    final regionSuffixes = settings.bypassLocalRegion
+        ? _regionBypassSuffixes(settings.region)
+        : const <String>[];
+    if (regionSuffixes.isNotEmpty) {
+      routeRules.add({'domain_suffix': regionSuffixes, 'outbound': 'direct'});
     }
 
+    // Native sing-box 1.12–1.14 typed DNS servers
     final dnsServers = <Map<String, dynamic>>[
-      {
-        'tag': 'remote-dns',
-        'address': settings.remoteDns,
-        'detour': 'proxy',
-      },
-      {
-        'tag': 'direct-dns',
-        'address': settings.directDns,
-        'detour': 'direct',
-      },
+      parseDnsServer(
+        tag: 'remote-dns',
+        raw: settings.remoteDns,
+        detour: 'proxy',
+      ),
+      parseDnsServer(
+        tag: 'direct-dns',
+        raw: settings.directDns,
+      ),
     ];
 
-    final dnsRules = <Map<String, dynamic>>[
-      {'outbound': 'any', 'server': 'direct-dns'},
-    ];
-
-    if (settings.bypassLocalRegion) {
-      final suffixes = _regionBypassSuffixes(settings.region);
-      if (suffixes.isNotEmpty) {
-        dnsRules.add({'domain_suffix': suffixes, 'server': 'direct-dns'});
-      }
+    final dnsRules = <Map<String, dynamic>>[];
+    if (regionSuffixes.isNotEmpty) {
+      dnsRules.add({'domain_suffix': regionSuffixes, 'server': 'direct-dns'});
     }
 
     return {
@@ -115,30 +119,112 @@ class SingBoxConfigBuilder {
       },
       'dns': {
         'servers': dnsServers,
-        'rules': dnsRules,
+        if (dnsRules.isNotEmpty) 'rules': dnsRules,
         'final': 'remote-dns',
         'strategy': settings.ipv6Mode == Ipv6Mode.disable
             ? 'ipv4_only'
             : (settings.ipv6Mode == Ipv6Mode.prefer
                 ? 'prefer_ipv6'
                 : 'prefer_ipv4'),
-        'independent_cache': settings.independentDnsCache,
       },
       'inbounds': inbounds,
-      'outbounds': [
-        proxyOutbound,
-        {'type': 'direct', 'tag': 'direct'},
-      ],
+      'outbounds': outbounds,
+      if (endpoints.isNotEmpty) 'endpoints': endpoints,
       'route': {
         'rules': routeRules,
         'final': 'proxy',
         'auto_detect_interface': true,
+        'default_domain_resolver': 'direct-dns',
       },
       'experimental': {
         'clash_api': {
           'external_controller': '127.0.0.1:${settings.clashApiPort}',
         },
       },
+    };
+  }
+
+  /// Parses DNS string (e.g. `https://1.1.1.1/dns-query`, `tls://8.8.8.8`, `1.1.1.1`, `local`)
+  /// into sing-box 1.12–1.14 typed DNS server JSON.
+  static Map<String, dynamic> parseDnsServer({
+    required String tag,
+    required String raw,
+    String? detour,
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed.toLowerCase() == 'local') {
+      return {
+        'tag': tag,
+        'type': 'local',
+        if (detour != null && detour.isNotEmpty) 'detour': detour,
+      };
+    }
+
+    if (trimmed.startsWith('https://')) {
+      final uri = Uri.tryParse(trimmed);
+      return {
+        'tag': tag,
+        'type': 'https',
+        'server': uri?.host.isNotEmpty == true ? uri!.host : '1.1.1.1',
+        if (uri != null && uri.hasPort) 'server_port': uri.port,
+        'path': (uri?.path.isNotEmpty == true) ? uri!.path : '/dns-query',
+        if (detour != null && detour.isNotEmpty) 'detour': detour,
+      };
+    }
+
+    if (trimmed.startsWith('tls://')) {
+      final uri = Uri.tryParse(trimmed);
+      return {
+        'tag': tag,
+        'type': 'tls',
+        'server': uri?.host.isNotEmpty == true ? uri!.host : '1.1.1.1',
+        if (uri != null && uri.hasPort) 'server_port': uri.port,
+        if (detour != null && detour.isNotEmpty) 'detour': detour,
+      };
+    }
+
+    if (trimmed.startsWith('tcp://')) {
+      final uri = Uri.tryParse(trimmed);
+      return {
+        'tag': tag,
+        'type': 'tcp',
+        'server': uri?.host.isNotEmpty == true ? uri!.host : '8.8.8.8',
+        if (uri != null && uri.hasPort) 'server_port': uri.port,
+        if (detour != null && detour.isNotEmpty) 'detour': detour,
+      };
+    }
+
+    final cleanHost = trimmed.replaceFirst(RegExp(r'^udp://'), '');
+    return {
+      'tag': tag,
+      'type': 'udp',
+      'server': cleanHost.isNotEmpty ? cleanHost : '1.1.1.1',
+      if (detour != null && detour.isNotEmpty) 'detour': detour,
+    };
+  }
+
+  static Map<String, dynamic> buildWireGuardEndpoint(VpnConfig config) {
+    final p = config.params;
+    final addr = (p['address'] ?? '172.16.0.2/32')
+        .toString()
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return {
+      'type': 'wireguard',
+      'tag': 'proxy',
+      'address': addr.isEmpty ? ['172.16.0.2/32'] : addr,
+      'private_key': p['privateKey'] ?? '',
+      'mtu': (p['mtu'] as int?) ?? 1280,
+      'peers': [
+        {
+          'address': config.server,
+          'port': config.port,
+          'public_key': p['publicKey'] ?? '',
+          'allowed_ips': ['0.0.0.0/0', '::/0'],
+        },
+      ],
     };
   }
 
@@ -273,22 +359,7 @@ class SingBoxConfigBuilder {
         };
 
       case VpnProtocol.wireguard:
-        final addr = (p['address'] ?? '172.16.0.2/32')
-            .toString()
-            .split(',')
-            .map((e) => e.trim())
-            .where((e) => e.isNotEmpty)
-            .toList();
-        return {
-          'type': 'wireguard',
-          'tag': 'proxy',
-          'server': config.server,
-          'server_port': config.port,
-          'local_address': addr.isEmpty ? ['172.16.0.2/32'] : addr,
-          'private_key': p['privateKey'] ?? '',
-          'peer_public_key': p['publicKey'] ?? '',
-          'mtu': (p['mtu'] as int?) ?? 1280,
-        };
+        return buildWireGuardEndpoint(config);
 
       case VpnProtocol.socks:
         return {
@@ -350,7 +421,8 @@ class SingBoxConfigBuilder {
       final serviceName = (p['serviceName'] ?? '').toString();
       out['transport'] = {
         'type': 'grpc',
-        'service_name': serviceName.isNotEmpty ? serviceName : path.replaceFirst('/', ''),
+        'service_name':
+            serviceName.isNotEmpty ? serviceName : path.replaceFirst('/', ''),
       };
     } else if (t == 'httpupgrade') {
       out['transport'] = {
@@ -422,7 +494,15 @@ class SingBoxConfigBuilder {
   static List<String> _regionBypassSuffixes(RegionPreset region) {
     switch (region) {
       case RegionPreset.iran:
-        return ['ir', 'shaparak.ir', 'bmi.ir', 'digikala.com', 'aparat.com', 'divar.ir', 'snapp.ir'];
+        return [
+          'ir',
+          'shaparak.ir',
+          'bmi.ir',
+          'digikala.com',
+          'aparat.com',
+          'divar.ir',
+          'snapp.ir',
+        ];
       case RegionPreset.russia:
         return ['ru', 'rf', 'su', 'yandex.ru', 'vk.com'];
       case RegionPreset.china:

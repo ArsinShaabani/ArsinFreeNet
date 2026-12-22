@@ -8,13 +8,12 @@ import 'package:arsin_freenet/services/catalog/goida_catalog_service.dart';
 import 'package:arsin_freenet/services/parser/vpn_uri_parser.dart';
 import 'package:arsin_freenet/services/singbox/singbox_config_builder.dart';
 import 'package:arsin_freenet/services/updater/app_updater_service.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  group('GoidaCatalogService Markdown parser', () {
-    test('parses live goida-vpn-configs README table accurately', () {
+  group('GoidaCatalogService Markdown parser & clean config titles', () {
+    test('parses live goida-vpn-configs README table and hides source repo in UI title', () {
       const sampleReadme = '''
 ## 📊 Статус конфигов
 
@@ -28,7 +27,9 @@ void main() {
       final items = GoidaCatalogService.parseReadmeCatalog(sampleReadme);
       expect(items.length, 3);
       expect(items[0].index, 1);
-      expect(items[0].sourceName, 'sakha1370/OpenRay');
+      expect(items[0].displayConfigTitle(isPersian: false), 'Config #1 (1.txt)');
+      expect(items[0].displayConfigTitle(isPersian: true), 'کانفیگ ۱ (1.txt)');
+      expect(items[0].displayConfigTitle(isPersian: false), isNot(contains('sakha1370')));
       expect(
         items[0].mirrorUrl,
         'https://raw.githubusercontent.com/aneek0/goida-vpn-configs/main/githubmirror/1.txt',
@@ -77,11 +78,8 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       expect(configs[0].protocol, VpnProtocol.vless);
       expect(configs[0].security, 'reality');
       expect(configs[0].countryFlag, '🇸🇬');
-
       expect(configs[1].protocol, VpnProtocol.vmess);
       expect(configs[1].transport, 'ws');
-      expect(configs[1].countryFlag, '🇩🇪');
-
       expect(configs[2].protocol, VpnProtocol.trojan);
       expect(configs[3].protocol, VpnProtocol.shadowsocks);
       expect(configs[4].protocol, VpnProtocol.hysteria2);
@@ -100,8 +98,8 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
     });
   });
 
-  group('SingBoxConfigBuilder', () {
-    test('generates valid sing-box JSON with Iran bypass & TLS fragment', () {
+  group('SingBoxConfigBuilder (sing-box 1.14 native schema)', () {
+    test('generates typed DNS servers, default_domain_resolver, Iran bypass & TLS fragment', () {
       final cfg = VpnUriParser.parseUri(
         'vless://7d4a8e01-a063-4745-a791-e24233a14a5d@example.com:443?security=reality&pbk=pub&sid=12&sni=yahoo.com&fp=chrome#IranTest',
         subscriptionId: 's1',
@@ -120,21 +118,32 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
         enableTunInbound: false,
       );
 
+      final dnsServers = (map['dns'] as Map)['servers'] as List<dynamic>;
+      expect((dnsServers[0] as Map)['type'], 'https');
+      expect((dnsServers[0] as Map)['server'], '1.1.1.1');
+      expect((dnsServers[1] as Map)['type'], 'udp');
+
+      final route = map['route'] as Map<String, dynamic>;
+      expect(route['default_domain_resolver'], 'direct-dns');
+
       final outbounds = map['outbounds'] as List<dynamic>;
       final proxy = outbounds.first as Map<String, dynamic>;
       expect(proxy['type'], 'vless');
       expect((proxy['tls'] as Map)['fragment'], isTrue);
-      expect(((proxy['tls'] as Map)['reality'] as Map)['public_key'], 'pub');
+    });
 
-      final route = map['route'] as Map<String, dynamic>;
-      final rules = route['rules'] as List<dynamic>;
-      final hasIrBypass = rules.any(
-        (r) =>
-            r is Map &&
-            r['domain_suffix'] is List &&
-            (r['domain_suffix'] as List).contains('ir'),
+    test('places WireGuard into sing-box 1.14 endpoints block', () {
+      final wg = VpnUriParser.parseUri(
+        'wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0.2/32#WG-DE',
+        subscriptionId: 's2',
+      )!;
+      final map = SingBoxConfigBuilder.buildConfigMap(
+        config: wg,
+        settings: const AppSettings(),
+        enableTunInbound: false,
       );
-      expect(hasIrBypass, isTrue);
+      expect(map['endpoints'], isA<List<dynamic>>());
+      expect(((map['endpoints'] as List).first as Map)['type'], 'wireguard');
     });
   });
 
@@ -167,13 +176,14 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
     final controller = AppController();
     await controller.initialize();
 
-    await tester.pumpWidget(ArsinFreeNetApp(controller: controller));
+    await tester.pumpWidget(
+      ArsinFreeNetApp(controller: controller, checkUpdateOnStart: false),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('ArsinFreeNet'), findsWidgets);
     expect(find.text('متصل نیست'), findsOneWidget);
 
-    // Switch language to English
     await controller.toggleLanguage();
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);

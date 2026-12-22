@@ -42,6 +42,15 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Ensure Official Gradle Wrapper
+        run: |
+          if [ ! -f android/gradlew ]; then
+            flutter create --platforms=android --org ir.arsinfreenet --project-name arsin_freenet /tmp/android_scaffold
+            cp /tmp/android_scaffold/android/gradlew /tmp/android_scaffold/android/gradlew.bat android/
+            cp /tmp/android_scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/
+            chmod +x android/gradlew
+          fi
+
       - name: Download Official sing-box Android Cores (arm64 + armv7)
         run: |
           mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a /tmp/sb
@@ -105,7 +114,8 @@ jobs:
         run: |
           Copy-Item -Path "windows/runner/resources/app_icon.ico" -Destination "$env:TEMP/arsin_app_icon.ico" -Force
           if (-not (Test-Path "windows/CMakeLists.txt")) {
-            flutter create --platforms=windows --project-name=arsin_freenet .
+            flutter create --platforms=windows --project-name=arsin_freenet "$env:TEMP/win_scaffold"
+            Copy-Item -Path "$env:TEMP/win_scaffold/windows/*" -Destination "windows/" -Recurse -Force
           }
           Copy-Item -Path "$env:TEMP/arsin_app_icon.ico" -Destination "windows/runner/resources/app_icon.ico" -Force
           (Get-Content "windows/runner/main.cpp") -replace 'arsin_freenet', 'ArsinFreeNet' | Set-Content "windows/runner/main.cpp"

@@ -43,7 +43,6 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-    // Always fetch fresh live list from GitHub when user clicks "Add Subscription"
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.controller.fetchLiveCatalog();
     });
@@ -59,7 +58,6 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
   }
 
   void _selectRecommended(List<CatalogSubscriptionItem> items) {
-    // Picks fast, high-value Iran-friendly & SNI bypass sources
     const recommendedIds = {1, 4, 5, 11, 15, 26};
     setState(() {
       for (final item in items) {
@@ -99,7 +97,9 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
       );
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      setState(() => _manualError = e.toString().replaceFirst('Exception: ', ''));
+      setState(
+        () => _manualError = e.toString().replaceFirst('Exception: ', ''),
+      );
     } finally {
       if (mounted) setState(() => _isAdding = false);
     }
@@ -112,12 +112,15 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
       builder: (context, _) {
         final ctrl = widget.controller;
         final s = ctrl.strings;
+        final isFa = ctrl.settings.isPersian;
         final query = _searchCtrl.text.trim().toLowerCase();
         final filtered = ctrl.catalogItems.where((item) {
           if (query.isEmpty) return true;
-          return item.sourceName.toLowerCase().contains(query) ||
+          final title = item.displayConfigTitle(isPersian: isFa).toLowerCase();
+          return title.contains(query) ||
               item.fileName.toLowerCase().contains(query) ||
-              item.lastUpdatedDate.toLowerCase().contains(query);
+              item.lastUpdatedDate.toLowerCase().contains(query) ||
+              '${item.index}'.contains(query);
         }).toList();
 
         return Column(
@@ -145,15 +148,19 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                       children: [
                         Text(
                           s.addSub,
-                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.titleLarge?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
                         ),
                         Text(
-                          '${ctrl.settings.catalogOwner}/${ctrl.settings.catalogRepo}',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: AppTheme.accentCyan,
-                              ),
+                          isFa
+                              ? 'لیست زنده کانفیگ‌ها (انتخاب دلخواه)'
+                              : 'Live Config Subscriptions',
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: AppTheme.accentCyan,
+                                  ),
                         ),
                       ],
                     ),
@@ -184,7 +191,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
               child: TabBarView(
                 controller: _tabController,
                 children: [
-                  _buildGithubTab(context, ctrl, filtered),
+                  _buildCatalogTab(context, ctrl, filtered),
                   _buildManualTab(context, ctrl),
                 ],
               ),
@@ -195,7 +202,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
     );
   }
 
-  Widget _buildGithubTab(
+  Widget _buildCatalogTab(
     BuildContext context,
     AppController ctrl,
     List<CatalogSubscriptionItem> items,
@@ -220,15 +227,16 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                         isDense: true,
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         hintText: isFa
-                            ? 'جستجو بر اساس نام گیت‌هاب یا شماره...'
-                            : 'Search GitHub source or file...',
+                            ? 'جستجو بر اساس نام کانفیگ یا تاریخ...'
+                            : 'Search by config name or date...',
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filledTonal(
                     tooltip: s.refreshCatalog,
-                    onPressed: ctrl.isLoadingCatalog ? null : ctrl.fetchLiveCatalog,
+                    onPressed:
+                        ctrl.isLoadingCatalog ? null : ctrl.fetchLiveCatalog,
                     icon: const Icon(Icons.refresh_rounded),
                   ),
                 ],
@@ -284,8 +292,8 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                       const SizedBox(height: 12),
                       Text(
                         isFa
-                            ? 'در حال دریافت لیست زنده از گیت‌هاب...'
-                            : 'Fetching live list from GitHub...',
+                            ? 'در حال دریافت لیست زنده کانفیگ‌ها...'
+                            : 'Fetching live config list...',
                       ),
                     ],
                   ),
@@ -361,8 +369,8 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                               ),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
+                                  horizontal: 9,
+                                  vertical: 5,
                                 ),
                                 decoration: BoxDecoration(
                                   color: item.isSpecialWhitelistBypass
@@ -375,7 +383,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                                 child: Text(
                                   item.fileName,
                                   style: TextStyle(
-                                    fontWeight: FontWeight.w700,
+                                    fontWeight: FontWeight.w800,
                                     fontSize: 12,
                                     color: item.isSpecialWhitelistBypass
                                         ? AppTheme.connectedEmerald
@@ -383,47 +391,31 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 12),
+                              // ONLY Config Name + Last Updated Date/Time (NO GitHub repo source name)
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.code_rounded,
-                                          size: 14,
-                                          color: AppTheme.accentCyan,
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Expanded(
-                                          child: Text(
-                                            item.isSpecialWhitelistBypass
-                                                ? s.specialSniBypass
-                                                : item.sourceName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                              fontSize: 14,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                    Text(
+                                      item.displayConfigTitle(isPersian: isFa),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14.5,
+                                      ),
                                     ),
                                     const SizedBox(height: 3),
                                     Row(
                                       children: [
                                         Icon(
                                           Icons.update_rounded,
-                                          size: 13,
-                                          color: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall
-                                              ?.color
-                                              ?.withValues(alpha: 0.7),
+                                          size: 14,
+                                          color: AppTheme.accentCyan
+                                              .withValues(alpha: 0.9),
                                         ),
-                                        const SizedBox(width: 4),
+                                        const SizedBox(width: 5),
                                         Expanded(
                                           child: Text(
                                             '${s.lastUpdated}: ${item.lastUpdatedLabel}',
@@ -432,7 +424,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                                             style: Theme.of(context)
                                                 .textTheme
                                                 .bodySmall
-                                                ?.copyWith(fontSize: 11.5),
+                                                ?.copyWith(fontSize: 12),
                                           ),
                                         ),
                                       ],
@@ -481,8 +473,9 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
               ),
               const SizedBox(width: 8),
               FilledButton.icon(
-                onPressed:
-                    (_selectedIndices.isEmpty || _isAdding) ? null : _confirmAddSelected,
+                onPressed: (_selectedIndices.isEmpty || _isAdding)
+                    ? null
+                    : _confirmAddSelected,
                 icon: _isAdding
                     ? const SizedBox(
                         width: 16,
@@ -493,9 +486,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                         ),
                       )
                     : const Icon(Icons.download_done_rounded),
-                label: Text(
-                  '${s.addSelected} (${_selectedIndices.length})',
-                ),
+                label: Text('${s.addSelected} (${_selectedIndices.length})'),
               ),
             ],
           ),
@@ -524,7 +515,8 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
             maxLines: 5,
             decoration: InputDecoration(
               labelText: s.manualUrlLabel,
-              hintText: 'https://...  or  vless://... / vmess://... / trojan://...',
+              hintText:
+                  'https://...  or  vless://... / vmess://... / trojan://...',
               alignLabelWithHint: true,
             ),
           ),

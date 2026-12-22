@@ -19,7 +19,21 @@ env:
   SING_BOX_VERSION: '1.14.10'
 
 jobs:
+  analyze_and_test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
   build_android_release:
+    needs: analyze_and_test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +46,15 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+
+      - name: Ensure Official Gradle Wrapper
+        run: |
+          if [ ! -f android/gradlew ]; then
+            flutter create --platforms=android --org ir.arsinfreenet --project-name arsin_freenet /tmp/android_scaffold
+            cp /tmp/android_scaffold/android/gradlew /tmp/android_scaffold/android/gradlew.bat android/
+            cp /tmp/android_scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/
+            chmod +x android/gradlew
+          fi
 
       - name: Prepare Android Native Cores (sing-box + hev-socks5-tunnel)
         run: |
@@ -63,10 +86,13 @@ jobs:
           cp /tmp/hev/libs/armeabi-v7a/libhev-socks5-tunnel.so "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/armeabi-v7a/"
 
       - name: Build Android APKs
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          BUILD_NAME="${TAG_NAME#v}"
           flutter pub get
-          flutter build apk --release --target-platform android-arm64,android-arm
-          flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm
+          flutter build apk --release --build-name="$BUILD_NAME" --target-platform android-arm64,android-arm
+          flutter build apk --release --build-name="$BUILD_NAME" --split-per-abi --target-platform android-arm64,android-arm
           mkdir -p release_assets
           cp build/app/outputs/flutter-apk/app-release.apk release_assets/ArsinFreeNet-android-phone-tv-universal.apk
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk release_assets/ArsinFreeNet-android-arm64-v8a.apk
@@ -78,6 +104,7 @@ jobs:
           path: release_assets/*.apk
 
   build_windows_release:
+    needs: analyze_and_test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,15 +116,19 @@ jobs:
 
       - name: Build Windows x64 Portable Release
         shell: pwsh
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          $buildName = ($env:TAG_NAME -replace '^v', '')
           Copy-Item -Path "windows/runner/resources/app_icon.ico" -Destination "$env:TEMP/arsin_app_icon.ico" -Force
           if (-not (Test-Path "windows/CMakeLists.txt")) {
-            flutter create --platforms=windows --project-name=arsin_freenet .
+            flutter create --platforms=windows --project-name=arsin_freenet "$env:TEMP/win_scaffold"
+            Copy-Item -Path "$env:TEMP/win_scaffold/windows/*" -Destination "windows/" -Recurse -Force
           }
           Copy-Item -Path "$env:TEMP/arsin_app_icon.ico" -Destination "windows/runner/resources/app_icon.ico" -Force
           (Get-Content "windows/runner/main.cpp") -replace 'arsin_freenet', 'ArsinFreeNet' | Set-Content "windows/runner/main.cpp"
           flutter pub get
-          flutter build windows --release
+          flutter build windows --release --build-name="$buildName"
 
           $ver = $env:SING_BOX_VERSION
           $zipPath = "$env:TEMP/sing-box-win.zip"
@@ -131,5 +162,11 @@ jobs:
         run: |
           gh release create "$TAG_NAME" all_assets/* \
             --title "ArsinFreeNet $TAG_NAME" \
-            --notes "Free, open-source, bilingual (FA/EN) universal VPN client for Windows, Android & Android TV." \
+            --notes "## ArsinFreeNet $TAG_NAME
+
+- Bilingual Persian (RTL) & English (LTR) universal VPN client
+- Windows x64 (bundled sing-box $SING_BOX_VERSION)
+- Android Phone & Android TV (Leanback + sing-box + hev-socks5-tunnel)
+- Live subscription catalog with clean config names & last updated dates
+- Automatic in-app GitHub Releases updater with direct download & install" \
             || gh release upload "$TAG_NAME" all_assets/* --clobber

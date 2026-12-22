@@ -173,7 +173,7 @@ class SubscriptionsPage extends StatelessWidget {
                                         ],
                                         Expanded(
                                           child: Text(
-                                            sub.name,
+                                            sub.displayTitle(isPersian: isFa),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
@@ -185,57 +185,31 @@ class SubscriptionsPage extends StatelessWidget {
                                       ],
                                     ),
                                     const SizedBox(height: 4),
-                                    // GitHub source & Last update shown right next to it
-                                    Wrap(
-                                      spacing: 10,
-                                      runSpacing: 4,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(
-                                              Icons.code_rounded,
-                                              size: 14,
-                                              color: AppTheme.accentCyan,
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              sub.githubSource,
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                color: AppTheme.accentCyan,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        if (sub.remoteLastUpdated != null &&
-                                            sub.remoteLastUpdated!.isNotEmpty)
-                                          Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                Icons.update_rounded,
-                                                size: 14,
-                                                color: Theme.of(context)
-                                                    .textTheme
-                                                    .bodySmall
-                                                    ?.color,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                '${s.lastUpdated}: ${sub.remoteLastUpdated}',
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodySmall
-                                                    ?.copyWith(fontSize: 12),
-                                              ),
-                                            ],
+                                    if (sub.remoteLastUpdated != null &&
+                                        sub.remoteLastUpdated!.isNotEmpty)
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.update_rounded,
+                                            size: 14,
+                                            color: AppTheme.accentCyan
+                                                .withValues(alpha: 0.9),
                                           ),
-                                      ],
-                                    ),
+                                          const SizedBox(width: 5),
+                                          Flexible(
+                                            child: Text(
+                                              '${s.lastUpdated}: ${sub.remoteLastUpdated}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(fontSize: 12),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                   ],
                                 ),
                               ),

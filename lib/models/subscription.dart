@@ -1,8 +1,10 @@
+import '../core/utils/formatters.dart';
+
 class CatalogSubscriptionItem {
   final int index;
   final String fileName;
   final String mirrorUrl;
-  final String sourceName; // e.g., sakha1370/OpenRay
+  final String sourceName; // Kept internally only; UI displays config name & update date
   final String sourceUrl;
   final String lastUpdatedTime; // e.g., 18:06 (МСК)
   final String lastUpdatedDate; // e.g., 22.12.2026
@@ -19,6 +21,17 @@ class CatalogSubscriptionItem {
     this.isSpecialWhitelistBypass = false,
   });
 
+  String displayConfigTitle({required bool isPersian}) {
+    if (isSpecialWhitelistBypass) {
+      return isPersian
+          ? 'کانفیگ ${Formatters.toPersianDigits('$index')} • ویژه عبور SNI/CIDR'
+          : 'Config #$index • SNI/CIDR Bypass';
+    }
+    return isPersian
+        ? 'کانفیگ ${Formatters.toPersianDigits('$index')} ($fileName)'
+        : 'Config #$index ($fileName)';
+  }
+
   String get lastUpdatedLabel {
     final cleanTime = lastUpdatedTime.replaceAll('(МСК)', 'MSK').trim();
     if (lastUpdatedDate.isEmpty && cleanTime.isEmpty) return '';
@@ -32,7 +45,7 @@ class SubscriptionItem {
   final String id;
   final String name;
   final String url;
-  final String githubSource; // e.g., sakha1370/OpenRay or aneek0/goida-vpn-configs
+  final String githubSource;
   final String? sourcePageUrl;
   final String? remoteLastUpdated; // e.g., 22.12.2026 • 18:06 MSK
   final DateTime? lastSyncedAt;
@@ -54,6 +67,22 @@ class SubscriptionItem {
     this.fileName,
     this.autoUpdate = true,
   });
+
+  /// Localized clean display title showing config name only (never GitHub repo owner/name).
+  String displayTitle({required bool isPersian}) {
+    if (catalogIndex != null) {
+      if (catalogIndex == 26) {
+        return isPersian
+            ? 'کانفیگ ۲۶ • ویژه عبور SNI/CIDR'
+            : 'Config #26 • SNI/CIDR Bypass';
+      }
+      final fn = fileName ?? '$catalogIndex.txt';
+      return isPersian
+          ? 'کانفیگ ${Formatters.toPersianDigits('$catalogIndex')} ($fn)'
+          : 'Config #$catalogIndex ($fn)';
+    }
+    return name;
+  }
 
   SubscriptionItem copyWith({
     String? id,

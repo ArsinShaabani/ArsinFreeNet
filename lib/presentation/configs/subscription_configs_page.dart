@@ -98,13 +98,15 @@ class _SubscriptionConfigsPageState extends State<SubscriptionConfigsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  sub?.name ?? s.configsTitle,
+                  sub?.displayTitle(isPersian: isFa) ?? s.configsTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (sub != null)
+                if (sub != null &&
+                    sub.remoteLastUpdated != null &&
+                    sub.remoteLastUpdated!.isNotEmpty)
                   Text(
-                    '${sub.githubSource}${sub.remoteLastUpdated != null ? ' • ${sub.remoteLastUpdated}' : ''}',
+                    '${s.lastUpdated}: ${sub.remoteLastUpdated}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(

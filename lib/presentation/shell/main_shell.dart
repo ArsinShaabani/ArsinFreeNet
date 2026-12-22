@@ -4,11 +4,17 @@ import '../home/home_page.dart';
 import '../logs/logs_page.dart';
 import '../settings/settings_page.dart';
 import '../subscriptions/subscriptions_page.dart';
+import '../widgets/update_dialog.dart';
 
 class MainShell extends StatefulWidget {
   final AppController controller;
+  final bool checkUpdateOnStart;
 
-  const MainShell({super.key, required this.controller});
+  const MainShell({
+    super.key,
+    required this.controller,
+    this.checkUpdateOnStart = true,
+  });
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -16,6 +22,24 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.checkUpdateOnStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _checkStartupUpdate();
+      });
+    }
+  }
+
+  Future<void> _checkStartupUpdate() async {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted) return;
+    final info = await widget.controller.checkForUpdates();
+    if (!mounted || info == null || !info.hasUpdate) return;
+    await UpdateDialog.show(context, widget.controller, info);
+  }
 
   @override
   Widget build(BuildContext context) {

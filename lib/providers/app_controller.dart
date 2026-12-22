@@ -58,6 +58,7 @@ class AppController extends ChangeNotifier {
   // Updater State
   AppUpdateInfo? _updateInfo;
   bool _isCheckingUpdate = false;
+  String _installedVersion = '1.0.0';
 
   Timer? _durationTimer;
   Timer? _persistTrafficTimer;
@@ -100,6 +101,7 @@ class AppController extends ChangeNotifier {
   List<String> get logs => List.unmodifiable(_logs);
   AppUpdateInfo? get updateInfo => _updateInfo;
   bool get isCheckingUpdate => _isCheckingUpdate;
+  String get installedVersion => _installedVersion;
 
   bool isSyncingSub(String subId) => _syncingSubIds.contains(subId);
 
@@ -179,8 +181,9 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     });
 
+    _installedVersion = await _updaterService.getInstalledVersion();
     _appendLog(
-      'ArsinFreeNet initialized (${Platform.operatingSystem}, TV: $_isAndroidTv)',
+      'ArsinFreeNet v$_installedVersion initialized (${Platform.operatingSystem}, TV: $_isAndroidTv)',
     );
     _isInitialized = true;
     notifyListeners();
@@ -292,10 +295,10 @@ class AppController extends ChangeNotifier {
       final sub = SubscriptionItem(
         id: 'goida_${item.index}_${DateTime.now().millisecondsSinceEpoch}',
         name: item.isSpecialWhitelistBypass
-            ? '${item.fileName} • SNI/CIDR Bypass'
-            : item.sourceName,
+            ? 'Config #${item.index} • SNI/CIDR Bypass'
+            : 'Config #${item.index} (${item.fileName})',
         url: item.mirrorUrl,
-        githubSource: item.sourceName,
+        githubSource: '',
         sourcePageUrl: item.sourceUrl,
         remoteLastUpdated: item.lastUpdatedLabel,
         catalogIndex: item.index,
@@ -707,6 +710,25 @@ class AppController extends ChangeNotifier {
       _isCheckingUpdate = false;
       notifyListeners();
     }
+  }
+
+  Future<File> downloadUpdate(
+    AppUpdateInfo info, {
+    required void Function(int receivedBytes, int totalBytes) onProgress,
+    required bool Function() isCancelled,
+  }) {
+    return _updaterService.downloadUpdate(
+      info,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
+  }
+
+  Future<InstallOutcome> installDownloadedUpdate(File file) async {
+    if (isConnected) {
+      await disconnect();
+    }
+    return _updaterService.installDownloadedUpdate(file);
   }
 
   @override

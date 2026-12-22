@@ -229,7 +229,7 @@ class HomePage extends StatelessWidget {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            item.githubSource,
+                                            item.displayTitle(isPersian: isFa),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
@@ -239,7 +239,7 @@ class HomePage extends StatelessWidget {
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            '${item.remoteLastUpdated ?? ''} • ${isFa ? Formatters.toPersianDigits('${item.configCount}') : item.configCount} ${s.configsCount}',
+                                            '${item.remoteLastUpdated ?? ''}${item.remoteLastUpdated != null && item.remoteLastUpdated!.isNotEmpty ? ' • ' : ''}${isFa ? Formatters.toPersianDigits('${item.configCount}') : item.configCount} ${s.configsCount}',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: Theme.of(context)

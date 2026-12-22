@@ -15,8 +15,13 @@ Future<void> main() async {
 
 class ArsinFreeNetApp extends StatelessWidget {
   final AppController controller;
+  final bool checkUpdateOnStart;
 
-  const ArsinFreeNetApp({super.key, required this.controller});
+  const ArsinFreeNetApp({
+    super.key,
+    required this.controller,
+    this.checkUpdateOnStart = true,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +61,10 @@ class ArsinFreeNetApp extends StatelessWidget {
                 child: child ?? const SizedBox.shrink(),
               );
             },
-            home: MainShell(controller: controller),
+            home: MainShell(
+              controller: controller,
+              checkUpdateOnStart: checkUpdateOnStart,
+            ),
           ),
         );
       },

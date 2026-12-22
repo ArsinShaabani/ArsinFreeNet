@@ -5,6 +5,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/app_settings.dart';
 import '../../providers/app_controller.dart';
+import '../widgets/update_dialog.dart';
 
 class SettingsPage extends StatelessWidget {
   final AppController controller;
@@ -479,8 +480,8 @@ class SettingsPage extends StatelessWidget {
                       controller.updateInfo != null
                           ? (controller.updateInfo!.hasUpdate
                               ? '${s.updateAvailable} v${controller.updateInfo!.latestVersion}'
-                              : '${s.upToDate} (v${AppConstants.appVersion})')
-                          : 'v${AppConstants.appVersion} • sing-box ${AppConstants.singBoxVersion}',
+                              : '${s.upToDate} (v${controller.installedVersion})')
+                          : 'v${controller.installedVersion} • sing-box ${AppConstants.singBoxVersion}',
                     ),
                     trailing: controller.isCheckingUpdate
                         ? const SizedBox(
@@ -492,37 +493,23 @@ class SettingsPage extends StatelessWidget {
                             onPressed: () async {
                               final info = await controller.checkForUpdates();
                               if (!context.mounted) return;
-                              if (info == null) return;
-                              if (info.hasUpdate) {
-                                showDialog<void>(
-                                  context: context,
-                                  builder: (_) => AlertDialog(
-                                    title: Text(
-                                      '${s.updateAvailable} (v${info.latestVersion})',
+                              if (info == null) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isFa
+                                          ? 'خطا در بررسی نسخه جدید از گیت‌هاب'
+                                          : 'Could not check GitHub for updates',
                                     ),
-                                    content: SingleChildScrollView(
-                                      child: Text(
-                                        info.releaseNotes.isEmpty
-                                            ? AppConstants.githubRepoUrl
-                                            : info.releaseNotes,
-                                      ),
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () =>
-                                            Navigator.of(context).pop(),
-                                        child: Text(s.close),
-                                      ),
-                                      FilledButton.icon(
-                                        onPressed: () => _openUrl(
-                                          info.directAssetUrl ??
-                                              info.releasePageUrl,
-                                        ),
-                                        icon: const Icon(Icons.download_rounded),
-                                        label: Text(s.downloadUpdate),
-                                      ),
-                                    ],
                                   ),
+                                );
+                                return;
+                              }
+                              if (info.hasUpdate) {
+                                await UpdateDialog.show(
+                                  context,
+                                  controller,
+                                  info,
                                 );
                               } else {
                                 ScaffoldMessenger.of(context).showSnackBar(

@@ -69,7 +69,13 @@ class HomePage extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 10),
-                const Text('ArsinFreeNet'),
+                const Flexible(
+                  child: Text(
+                    'ArsinFreeNet',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
             actions: [

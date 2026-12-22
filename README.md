@@ -76,7 +76,17 @@ flutter pub get
 flutter test
 ```
 
-برای دریافت خودکار هسته‌های `sing-box` و ساخت نسخه نهایی، گردش‌کارهای `.github/workflows/ci.yml` و `.github/workflows/release.yml` به صورت خودکار فایل‌های اجرایی ویندوز و اندروید را تولید می‌کنند.
+برای فعال‌سازی ساخت خودکار (GitHub Actions) فایل‌های نصبی ویندوز، اندروید و تلویزیون اندروید:
+
+```bash
+gh auth refresh -s workflow
+mkdir -p .github/workflows
+cp ci_templates/*.yml .github/workflows/
+git add .github/workflows && git commit -m "ci: enable automated multi-platform builds & releases" && git push
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+پس از اجرای این دستور، GitHub Actions به صورت خودکار هسته‌های رسمی `sing-box` و `hev-socks5-tunnel` را دانلود/کامپایل کرده و فایل‌های `ArsinFreeNet-windows-x64.zip` و `ArsinFreeNet-android-phone-tv-universal.apk` را در بخش **Releases** منتشر می‌کند.
 
 ---
 

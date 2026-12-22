@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  FLUTTER_VERSION: '3.27.4'
+  FLUTTER_VERSION: '3.29.3'
   SING_BOX_VERSION: '1.14.10'
 
 jobs:

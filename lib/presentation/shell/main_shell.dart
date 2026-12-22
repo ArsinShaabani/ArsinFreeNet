@@ -54,6 +54,7 @@ class _MainShellState extends State<MainShell> {
           HomePage(
             controller: widget.controller,
             onOpenSubscriptionsTab: () => setState(() => _index = 1),
+            onOpenSettingsTab: () => setState(() => _index = 2),
           ),
           SubscriptionsPage(controller: widget.controller),
           SettingsPage(controller: widget.controller),

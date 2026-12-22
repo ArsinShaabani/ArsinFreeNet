@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/traffic_stats.dart';
@@ -12,11 +13,13 @@ import '../widgets/tv_focus_card.dart';
 class HomePage extends StatelessWidget {
   final AppController controller;
   final VoidCallback onOpenSubscriptionsTab;
+  final VoidCallback? onOpenSettingsTab;
 
   const HomePage({
     super.key,
     required this.controller,
     required this.onOpenSubscriptionsTab,
+    this.onOpenSettingsTab,
   });
 
   String _statusLabel(AppController ctrl) {
@@ -112,6 +115,8 @@ class HomePage extends StatelessWidget {
                                 _buildActiveServerCard(context, s, isFa, cfg, sub),
                                 const SizedBox(height: 14),
                                 _buildTrafficStatsCard(context, s, isFa, traffic),
+                                const SizedBox(height: 14),
+                                _buildLanShareCard(context, isFa),
                               ],
                             ),
                           ),
@@ -121,6 +126,8 @@ class HomePage extends StatelessWidget {
                       _buildConnectionHero(context, s, isFa),
                       const SizedBox(height: 14),
                       _buildActiveServerCard(context, s, isFa, cfg, sub),
+                      const SizedBox(height: 14),
+                      _buildLanShareCard(context, isFa),
                       const SizedBox(height: 14),
                       _buildTrafficStatsCard(context, s, isFa, traffic),
                     ],
@@ -280,6 +287,7 @@ class HomePage extends StatelessWidget {
             ConnectButton(
               state: controller.connectionState,
               size: controller.isTvMode ? 182 : 162,
+              reduceAnimations: controller.settings.reduceAnimations,
               onPressed: controller.toggleConnection,
             ),
             const SizedBox(height: 12),
@@ -299,6 +307,26 @@ class HomePage extends StatelessWidget {
                     color: Theme.of(context).textTheme.bodySmall?.color,
                   ),
             ),
+            if (isConnected && controller.externalIp != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppTheme.connectedEmerald.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'IP: ${controller.externalIp}${controller.externalCountry != null && controller.externalCountry!.isNotEmpty ? ' (${controller.externalCountry})' : ''}',
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.connectedEmerald,
+                  ),
+                ),
+              ),
+            ],
             if (controller.lastError != null) ...[
               const SizedBox(height: 12),
               Container(
@@ -457,6 +485,204 @@ class HomePage extends StatelessWidget {
     );
   }
 
+  Widget _buildLanShareCard(BuildContext context, bool isFa) {
+    final enabled = controller.settings.enableLanShare;
+    final lanStats = controller.lanShareStats;
+    final hasPassword = controller.settings.lanShareAuthEnabled &&
+        controller.settings.lanSharePassword.isNotEmpty;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: (enabled
+                            ? AppTheme.connectedEmerald
+                            : AppTheme.primaryIndigo)
+                        .withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.wifi_tethering_rounded,
+                    size: 20,
+                    color: enabled
+                        ? AppTheme.connectedEmerald
+                        : AppTheme.primaryIndigo,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isFa
+                            ? 'اشتراک‌گذاری VPN روی شبکه داخلی'
+                            : 'Share VPN on Local Network (LAN)',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      Text(
+                        enabled
+                            ? (controller.isConnected
+                                ? (isFa
+                                    ? 'فعال • آماده اتصال دستگاه‌های شبکه'
+                                    : 'Active • Ready for LAN devices')
+                                : (isFa
+                                    ? 'آماده • پس از اتصال VPN فعال می‌شود'
+                                    : 'Armed • Activates when VPN connects'))
+                            : (isFa
+                                ? 'دستگاه‌های وای‌فای می‌توانند از VPN شما استفاده کنند'
+                                : 'Share tunnel via HTTP/SOCKS5 on your Wi-Fi'),
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+                if (onOpenSettingsTab != null)
+                  IconButton(
+                    tooltip: isFa ? 'تنظیمات اشتراک‌گذاری' : 'LAN Settings',
+                    icon: const Icon(Icons.tune_rounded, size: 18),
+                    onPressed: onOpenSettingsTab,
+                  ),
+                Switch(
+                  value: enabled,
+                  onChanged: (v) => controller.toggleLanShare(v),
+                ),
+              ],
+            ),
+            if (enabled) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).scaffoldBackgroundColor,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.lan_rounded,
+                          size: 16,
+                          color: AppTheme.accentCyan,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            lanStats.endpoint,
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: AppTheme.accentCyan,
+                            ),
+                          ),
+                        ),
+                        if (hasPassword)
+                          const Padding(
+                            padding: EdgeInsetsDirectional.only(end: 6),
+                            child: Icon(
+                              Icons.lock_rounded,
+                              size: 15,
+                              color: AppTheme.warningAmber,
+                            ),
+                          ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () {
+                            Clipboard.setData(
+                              ClipboardData(text: lanStats.endpoint),
+                            );
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isFa
+                                      ? 'آدرس اشتراک‌گذاری کپی شد: ${lanStats.endpoint}'
+                                      : 'LAN proxy copied: ${lanStats.endpoint}',
+                                ),
+                                duration: const Duration(seconds: 2),
+                              ),
+                            );
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.copy_rounded, size: 14),
+                                const SizedBox(width: 4),
+                                Text(
+                                  isFa ? 'کپی' : 'Copy',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    // Compact live LAN usage stats bar
+                    Row(
+                      children: [
+                        _LanMiniStat(
+                          icon: Icons.devices_rounded,
+                          color: AppTheme.primaryIndigo,
+                          text: isFa
+                              ? 'دستگاه‌ها: ${Formatters.toPersianDigits('${lanStats.connectedClients}')}'
+                              : 'Clients: ${lanStats.connectedClients}',
+                        ),
+                        const SizedBox(width: 10),
+                        _LanMiniStat(
+                          icon: Icons.arrow_downward_rounded,
+                          color: AppTheme.connectedEmerald,
+                          text: Formatters.formatBytes(
+                            lanStats.downloadBytes,
+                            persian: isFa,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        _LanMiniStat(
+                          icon: Icons.arrow_upward_rounded,
+                          color: AppTheme.warningAmber,
+                          text: Formatters.formatBytes(
+                            lanStats.uploadBytes,
+                            persian: isFa,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildTrafficStatsCard(
     BuildContext context,
     dynamic s,
@@ -590,6 +816,37 @@ class _StatTile extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LanMiniStat extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String text;
+
+  const _LanMiniStat({
+    required this.icon,
+    required this.color,
+    required this.text,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13.5, color: color),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: color,
           ),
         ),
       ],

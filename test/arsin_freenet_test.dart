@@ -107,6 +107,12 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       const settings = AppSettings(
         region: RegionPreset.iran,
         bypassLocalRegion: true,
+        bypassMicrosoft: true,
+        blockAds: true,
+        enableGeoRuleSets: true,
+        enableFakeDns: true,
+        enableLanShare: true,
+        lanSharePort: 12338,
         enableTlsFragment: true,
         mixedPort: 12334,
         clashApiPort: 19090,
@@ -115,16 +121,25 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       final map = SingBoxConfigBuilder.buildConfigMap(
         config: cfg,
         settings: settings,
-        enableTunInbound: false,
+        enableTunInbound: true,
       );
 
       final dnsServers = (map['dns'] as Map)['servers'] as List<dynamic>;
-      expect((dnsServers[0] as Map)['type'], 'https');
-      expect((dnsServers[0] as Map)['server'], '1.1.1.1');
+      expect((dnsServers[0] as Map)['type'], 'tcp');
       expect((dnsServers[1] as Map)['type'], 'udp');
+      expect((dnsServers[2] as Map)['type'], 'fakeip');
+
+      final inbounds = map['inbounds'] as List<dynamic>;
+      expect(inbounds.any((i) => (i as Map)['tag'] == 'tun-in'), isTrue);
+      expect(inbounds.any((i) => (i as Map)['tag'] == 'lan-share-in'), isTrue);
 
       final route = map['route'] as Map<String, dynamic>;
-      expect(route['default_domain_resolver'], 'direct-dns');
+      expect((route['default_domain_resolver'] as Map)['server'], 'direct-dns');
+      final ruleSets = route['rule_set'] as List<dynamic>;
+      expect(ruleSets.any((r) => (r as Map)['tag'] == 'geosite-ir'), isTrue);
+      expect(ruleSets.any((r) => (r as Map)['tag'] == 'geoip-ir'), isTrue);
+      expect(ruleSets.any((r) => (r as Map)['tag'] == 'geosite-microsoft'), isTrue);
+      expect(ruleSets.any((r) => (r as Map)['tag'] == 'geosite-ads'), isTrue);
 
       final outbounds = map['outbounds'] as List<dynamic>;
       final proxy = outbounds.first as Map<String, dynamic>;

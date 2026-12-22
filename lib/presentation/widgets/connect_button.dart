@@ -7,12 +7,14 @@ class ConnectButton extends StatefulWidget {
   final VpnConnectionState state;
   final VoidCallback onPressed;
   final double size;
+  final bool reduceAnimations;
 
   const ConnectButton({
     super.key,
     required this.state,
     required this.onPressed,
     this.size = 168,
+    this.reduceAnimations = false,
   });
 
   @override
@@ -85,7 +87,7 @@ class _ConnectButtonState extends State<ConnectButton>
           child: Stack(
             alignment: Alignment.center,
             children: [
-              if (isBusy || isConnected)
+              if ((isBusy || isConnected) && !widget.reduceAnimations)
                 AnimatedBuilder(
                   animation: _pulseController,
                   builder: (context, _) {

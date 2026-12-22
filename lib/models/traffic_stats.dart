@@ -6,6 +6,46 @@ enum VpnConnectionState {
   error,
 }
 
+class LanShareStats {
+  final String localIp;
+  final int port;
+  final int connectedClients;
+  final int activeConnections;
+  final int uploadBytes;
+  final int downloadBytes;
+
+  const LanShareStats({
+    this.localIp = '',
+    this.port = 12338,
+    this.connectedClients = 0,
+    this.activeConnections = 0,
+    this.uploadBytes = 0,
+    this.downloadBytes = 0,
+  });
+
+  static const LanShareStats empty = LanShareStats();
+
+  String get endpoint => localIp.isNotEmpty ? '$localIp:$port' : '0.0.0.0:$port';
+
+  LanShareStats copyWith({
+    String? localIp,
+    int? port,
+    int? connectedClients,
+    int? activeConnections,
+    int? uploadBytes,
+    int? downloadBytes,
+  }) {
+    return LanShareStats(
+      localIp: localIp ?? this.localIp,
+      port: port ?? this.port,
+      connectedClients: connectedClients ?? this.connectedClients,
+      activeConnections: activeConnections ?? this.activeConnections,
+      uploadBytes: uploadBytes ?? this.uploadBytes,
+      downloadBytes: downloadBytes ?? this.downloadBytes,
+    );
+  }
+}
+
 class TrafficStats {
   final int uploadSpeed; // bytes/sec
   final int downloadSpeed; // bytes/sec

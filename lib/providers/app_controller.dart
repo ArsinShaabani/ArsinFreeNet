@@ -36,6 +36,9 @@ class AppController extends ChangeNotifier {
   int _lifetimeDownloadBase = 0;
   int? _activeServerPing;
   bool _isTestingActivePing = false;
+  LanShareStats _lanShareStats = LanShareStats.empty;
+  String? _externalIp;
+  String? _externalCountry;
 
   // Catalog State
   List<CatalogSubscriptionItem> _catalogItems = [];
@@ -62,6 +65,7 @@ class AppController extends ChangeNotifier {
 
   Timer? _durationTimer;
   Timer? _persistTrafficTimer;
+  Timer? _lanStatsTimer;
   StreamSubscription<String>? _logSub;
   StreamSubscription<TrafficSample>? _trafficSub;
   StreamSubscription<String>? _exitSub;
@@ -90,6 +94,9 @@ class AppController extends ChangeNotifier {
   TrafficStats get traffic => _traffic;
   int? get activeServerPing => _activeServerPing;
   bool get isTestingActivePing => _isTestingActivePing;
+  LanShareStats get lanShareStats => _lanShareStats;
+  String? get externalIp => _externalIp;
+  String? get externalCountry => _externalCountry;
   List<CatalogSubscriptionItem> get catalogItems =>
       List.unmodifiable(_catalogItems);
   bool get isLoadingCatalog => _isLoadingCatalog;
@@ -182,8 +189,13 @@ class AppController extends ChangeNotifier {
     });
 
     _installedVersion = await _updaterService.getInstalledVersion();
+    final localIp = await _vpnEngine.detectLocalLanIp();
+    _lanShareStats = LanShareStats(
+      localIp: localIp,
+      port: _settings.lanSharePort,
+    );
     _appendLog(
-      'ArsinFreeNet v$_installedVersion initialized (${Platform.operatingSystem}, TV: $_isAndroidTv)',
+      'ArsinFreeNet v$_installedVersion initialized (${Platform.operatingSystem}, TV: $_isAndroidTv, LAN: $localIp)',
     );
     _isInitialized = true;
     notifyListeners();
@@ -236,9 +248,30 @@ class AppController extends ChangeNotifier {
   // -------------------- SETTINGS --------------------
 
   Future<void> updateSettings(AppSettings updated) async {
+    final prevLanPort = _settings.lanSharePort;
+    final prevLanEnabled = _settings.enableLanShare;
     _settings = updated;
     await _storage.saveSettings(updated);
+    if (prevLanPort != updated.lanSharePort) {
+      _lanShareStats = _lanShareStats.copyWith(port: updated.lanSharePort);
+    }
     notifyListeners();
+    // If LAN Share toggled while connected, seamlessly reload tunnel
+    if (isConnected &&
+        selectedConfig != null &&
+        (prevLanEnabled != updated.enableLanShare ||
+            prevLanPort != updated.lanSharePort)) {
+      await connect(selectedConfig!);
+    }
+  }
+
+  Future<void> toggleLanShare(bool enabled) async {
+    final localIp = await _vpnEngine.detectLocalLanIp();
+    _lanShareStats = _lanShareStats.copyWith(
+      localIp: localIp,
+      port: _settings.lanSharePort,
+    );
+    await updateSettings(_settings.copyWith(enableLanShare: enabled));
   }
 
   Future<void> toggleLanguage() async {
@@ -635,8 +668,11 @@ class AppController extends ChangeNotifier {
       );
       _startTimers();
       notifyListeners();
-      // Auto-measure active tunnel ping right after connect
+      // Auto-measure active tunnel ping & external IP right after connect
       unawaited(pingActiveServer());
+      if (_settings.autoCheckIp) {
+        unawaited(_refreshExternalIp());
+      }
     } catch (e) {
       _connectionState = VpnConnectionState.error;
       _lastError = e.toString().replaceFirst('Exception: ', '');
@@ -656,11 +692,28 @@ class AppController extends ChangeNotifier {
     _connectionState = VpnConnectionState.disconnected;
     _connectedSince = null;
     _sessionDuration = Duration.zero;
+    _externalIp = null;
+    _externalCountry = null;
+    _lanShareStats = LanShareStats(
+      localIp: _lanShareStats.localIp,
+      port: _settings.lanSharePort,
+    );
     _traffic = TrafficStats(
       totalUpload: _lifetimeUploadBase,
       totalDownload: _lifetimeDownloadBase,
     );
     notifyListeners();
+  }
+
+  Future<void> _refreshExternalIp() async {
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (!isConnected) return;
+    final res = await _vpnEngine.checkExternalIp(mixedPort: _settings.mixedPort);
+    if (res != null && isConnected) {
+      _externalIp = res.ip;
+      _externalCountry = res.country;
+      notifyListeners();
+    }
   }
 
   void _startTimers() {
@@ -674,6 +727,19 @@ class AppController extends ChangeNotifier {
     _persistTrafficTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       unawaited(_persistTrafficTotals());
     });
+    _lanStatsTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+      if (!isConnected || !_settings.enableLanShare) return;
+      final localIp = _lanShareStats.localIp.isNotEmpty
+          ? _lanShareStats.localIp
+          : await _vpnEngine.detectLocalLanIp();
+      final stats = await _vpnEngine.fetchLanShareStats(
+        clashApiPort: _settings.clashApiPort,
+        localIp: localIp,
+        lanSharePort: _settings.lanSharePort,
+      );
+      _lanShareStats = stats;
+      notifyListeners();
+    });
   }
 
   void _stopTimers() {
@@ -681,6 +747,8 @@ class AppController extends ChangeNotifier {
     _durationTimer = null;
     _persistTrafficTimer?.cancel();
     _persistTrafficTimer = null;
+    _lanStatsTimer?.cancel();
+    _lanStatsTimer = null;
   }
 
   Future<void> _persistTrafficTotals() async {

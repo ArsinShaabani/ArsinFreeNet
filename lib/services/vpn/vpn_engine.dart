@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../../core/constants/app_constants.dart';
 import '../../models/app_settings.dart';
+import '../../models/traffic_stats.dart';
 import '../../models/vpn_config.dart';
 import '../singbox/singbox_config_builder.dart';
 
@@ -23,9 +25,10 @@ class TrafficSample {
   });
 }
 
-/// Real cross-platform VPN engine powered by sing-box.
-/// - Windows: launches bundled/downloaded `sing-box.exe`, manages WinINET System Proxy
-///   (no admin required) or TUN inbound (when elevated), and reads Clash API traffic WS.
+/// Real cross-platform VPN engine powered by sing-box 1.14.
+/// - Windows: launches bundled `sing-box.exe`, supports full VPN (TUN) when elevated
+///   with graceful automatic fallback to WinINET System Proxy if launched without Admin,
+///   supports LAN VPN sharing (`0.0.0.0:<lanSharePort>`), and streams live Clash API stats.
 /// - Android (Phone & Android TV): delegates to native `ArsinVpnService` (Android VpnService
 ///   + `libsingbox.so` + `libhev-socks5-tunnel.so`) via MethodChannel and reads live stats.
 class VpnEngine {
@@ -66,7 +69,116 @@ class VpnEngine {
     }
   }
 
-  /// Locates sing-box.exe on Windows (bundled next to app executable or inside app support dir).
+  /// Detects the primary private LAN IPv4 address for LAN VPN Sharing display.
+  Future<String> detectLocalLanIp() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      String? fallback;
+      for (final iface in interfaces) {
+        final lowerName = iface.name.toLowerCase();
+        if (lowerName.contains('tun') ||
+            lowerName.contains('docker') ||
+            lowerName.contains('vethernet') ||
+            lowerName.contains('vmware')) {
+          continue;
+        }
+        for (final addr in iface.addresses) {
+          final ip = addr.address;
+          if (ip.startsWith('169.254.') || ip.startsWith('172.19.0.')) {
+            continue;
+          }
+          if (ip.startsWith('192.168.')) return ip;
+          fallback ??= ip;
+        }
+      }
+      return fallback ?? '127.0.0.1';
+    } catch (_) {
+      return '127.0.0.1';
+    }
+  }
+
+  /// Polls live LAN VPN Sharing stats (connected LAN clients & bytes transferred)
+  /// directly from sing-box Clash API `/connections`.
+  Future<LanShareStats> fetchLanShareStats({
+    required int clashApiPort,
+    required String localIp,
+    required int lanSharePort,
+  }) async {
+    try {
+      final res = await http
+          .get(Uri.parse('http://127.0.0.1:$clashApiPort/connections'))
+          .timeout(const Duration(seconds: 2));
+      if (res.statusCode != 200) {
+        return LanShareStats(localIp: localIp, port: lanSharePort);
+      }
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final conns = (data['connections'] as List<dynamic>? ?? []);
+      final clients = <String>{};
+      var activeCount = 0;
+      var upBytes = 0;
+      var downBytes = 0;
+
+      for (final raw in conns.whereType<Map<String, dynamic>>()) {
+        final meta = raw['metadata'] as Map<String, dynamic>? ?? const {};
+        final srcIp = (meta['sourceIP'] ?? '').toString();
+        final inboundName =
+            (meta['inboundName'] ?? meta['inbound'] ?? '').toString();
+        final isLanClient = inboundName.contains('lan-share') ||
+            (srcIp.isNotEmpty &&
+                srcIp != '127.0.0.1' &&
+                srcIp != '::1' &&
+                !srcIp.startsWith('172.19.0.'));
+        if (isLanClient) {
+          activeCount++;
+          if (srcIp.isNotEmpty) clients.add(srcIp);
+          upBytes += (raw['upload'] as num?)?.toInt() ?? 0;
+          downBytes += (raw['download'] as num?)?.toInt() ?? 0;
+        }
+      }
+
+      return LanShareStats(
+        localIp: localIp,
+        port: lanSharePort,
+        connectedClients: clients.length,
+        activeConnections: activeCount,
+        uploadBytes: upBytes,
+        downloadBytes: downBytes,
+      );
+    } catch (_) {
+      return LanShareStats(localIp: localIp, port: lanSharePort);
+    }
+  }
+
+  /// Checks external IP & Country through the active proxy when `autoCheckIp` is enabled.
+  Future<({String ip, String country})?> checkExternalIp({
+    required int mixedPort,
+  }) async {
+    HttpClient? client;
+    try {
+      client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 6)
+        ..findProxy = (_) => 'PROXY 127.0.0.1:$mixedPort';
+      final req = await client.getUrl(Uri.parse('https://api.country.is'));
+      final res = await req.close().timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final body = await res.transform(utf8.decoder).join();
+        final map = jsonDecode(body) as Map<String, dynamic>;
+        final ip = (map['ip'] ?? '').toString();
+        final country = (map['country'] ?? '').toString();
+        if (ip.isNotEmpty) return (ip: ip, country: country);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client?.close(force: true);
+    }
+  }
+
+  /// Locates sing-box.exe on Windows.
   Future<File?> findWindowsCoreBinary() async {
     if (!Platform.isWindows) return null;
     final exeDir = p.dirname(Platform.resolvedExecutable);
@@ -106,7 +218,7 @@ class VpnEngine {
     if (coreFile == null) {
       throw Exception(
         'sing-box.exe not found. Please download the official Windows release '
-        'or place sing-box.exe in the app core/ folder.',
+        'or place sing-box.exe in data/core/.',
       );
     }
 
@@ -116,21 +228,78 @@ class VpnEngine {
       await workDir.create(recursive: true);
     }
 
-    final useTun = settings.serviceMode == ServiceMode.vpn;
+    var useTun = settings.serviceMode == ServiceMode.vpn;
+    var startedOk = await _spawnWindowsSingBox(
+      coreFile: coreFile,
+      workDir: workDir,
+      config: config,
+      settings: settings,
+      useTun: useTun,
+    );
+
+    // If TUN mode failed (e.g., launched without Administrator rights on Windows),
+    // gracefully fall back to System Proxy mode so the user connects immediately!
+    if (!startedOk && useTun) {
+      _emitLog(
+        'TUN mode requires Administrator rights on Windows; falling back to System Proxy mode.',
+      );
+      useTun = false;
+      startedOk = await _spawnWindowsSingBox(
+        coreFile: coreFile,
+        workDir: workDir,
+        config: config,
+        settings: settings,
+        useTun: false,
+      );
+      if (startedOk) {
+        await _enableWindowsSystemProxy(settings.mixedPort, settings.region);
+      }
+    }
+
+    if (!startedOk) {
+      throw Exception('sing-box failed to start. Check Logs for details.');
+    }
+
+    if (settings.serviceMode == ServiceMode.systemProxy) {
+      await _enableWindowsSystemProxy(settings.mixedPort, settings.region);
+    }
+
+    if (settings.enableLanShare) {
+      final lanIp = await detectLocalLanIp();
+      _emitLog('LAN VPN Sharing active at $lanIp:${settings.lanSharePort}');
+    }
+
+    _connectClashTrafficStream(settings.clashApiPort);
+  }
+
+  Future<bool> _spawnWindowsSingBox({
+    required File coreFile,
+    required Directory workDir,
+    required VpnConfig config,
+    required AppSettings settings,
+    required bool useTun,
+  }) async {
     final configJson = SingBoxConfigBuilder.buildJsonConfig(
       config: config,
       settings: settings,
       enableTunInbound: useTun,
     );
-
     final configFile = File(p.join(workDir.path, 'config.json'));
     await configFile.writeAsString(configJson, flush: true);
 
-    _emitLog('Starting sing-box core (${config.protocol.displayName} -> ${config.server}:${config.port})');
+    _emitLog(
+      'Starting sing-box (${config.protocol.displayName} -> ${config.server}:${config.port}, TUN: $useTun)',
+    );
+    final env = <String, String>{};
+    if (settings.memoryLimit) {
+      env['GOMEMLIMIT'] = '128MiB';
+    }
+
     final process = await Process.start(
       coreFile.path,
       ['run', '-c', configFile.path],
       workingDirectory: workDir.path,
+      environment: env.isEmpty ? null : env,
       runInShell: false,
     );
     _windowsCoreProcess = process;
@@ -146,35 +315,27 @@ class VpnEngine {
         .transform(const LineSplitter())
         .listen((line) => _emitLog('CORE: $line'));
 
+    var exitedEarly = false;
     process.exitCode.then((code) {
+      exitedEarly = true;
       if (_isRunning && _windowsCoreProcess == process) {
         _isRunning = false;
         _restoreWindowsSystemProxy();
-        _emitLog('sing-box exited unexpectedly (code $code)');
+        _emitLog('sing-box exited (code $code)');
         if (!_exitController.isClosed) {
           _exitController.add('Core exited with code $code');
         }
       }
     });
 
-    // Wait briefly to confirm sing-box didn't crash immediately on startup
-    await Future<void>.delayed(const Duration(milliseconds: 550));
-    if (!_isRunning) {
-      throw Exception('sing-box failed to start. Check Logs for details.');
-    }
-
-    if (settings.serviceMode == ServiceMode.systemProxy) {
-      await _enableWindowsSystemProxy(settings.mixedPort, settings.region);
-    }
-
-    _connectClashTrafficStream(settings.clashApiPort);
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+    return _isRunning && !exitedEarly;
   }
 
   Future<void> _startAndroid({
     required VpnConfig config,
     required AppSettings settings,
   }) async {
-    // On Android, VpnService + hev-socks5-tunnel bridges TUN -> sing-box mixed port
     final configJson = SingBoxConfigBuilder.buildJsonConfig(
       config: config,
       settings: settings,
@@ -198,6 +359,10 @@ class VpnEngine {
 
     _isRunning = true;
     _emitLog('Android VpnService active on port ${settings.mixedPort}');
+    if (settings.enableLanShare) {
+      final lanIp = await detectLocalLanIp();
+      _emitLog('LAN VPN Sharing active at $lanIp:${settings.lanSharePort}');
+    }
     _connectClashTrafficStream(settings.clashApiPort);
     _startAndroidNativeStatsFallback();
   }

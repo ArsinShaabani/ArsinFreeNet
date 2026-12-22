@@ -3,10 +3,22 @@ import '../../models/app_settings.dart';
 import '../../models/vpn_config.dart';
 
 /// Builds a valid sing-box 1.12–1.14+ JSON configuration for any supported VpnConfig
-/// with native typed DNS servers, route.default_domain_resolver, Iran/Region routing,
-/// TLS Fragment, and Clash API telemetry.
+/// with live Iran GeoSite/GeoIP rule-sets, Microsoft bypass, Ads/Malware block,
+/// FakeDNS, LAN VPN sharing inbound (`lan-share-in`), Direct port, TLS Fragment,
+/// and Clash API telemetry.
 class SingBoxConfigBuilder {
   SingBoxConfigBuilder._();
+
+  static const String _iranGeoSiteUrl =
+      'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-ir.srs';
+  static const String _iranGeoIpUrl =
+      'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geoip-ir.srs';
+  static const String _adsRuleSetUrl =
+      'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-ads.srs';
+  static const String _malwareRuleSetUrl =
+      'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-malware.srs';
+  static const String _microsoftRuleSetUrl =
+      'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-microsoft.srs';
 
   static String buildJsonConfig({
     required VpnConfig config,
@@ -37,14 +49,26 @@ class SingBoxConfigBuilder {
     }
     outbounds.add({'type': 'direct', 'tag': 'direct'});
 
-    final inbounds = <Map<String, dynamic>>[
-      {
+    // Inbounds
+    final inbounds = <Map<String, dynamic>>[];
+    final needLocalMixed = !enableTunInbound || settings.keepLocalProxyInVpn;
+    if (needLocalMixed) {
+      inbounds.add({
         'type': 'mixed',
         'tag': 'mixed-in',
         'listen': '127.0.0.1',
         'listen_port': settings.mixedPort,
-      },
-    ];
+        if (settings.localProxyAuth && settings.lanSharePassword.isNotEmpty)
+          'users': [
+            {
+              'username': settings.lanShareUsername.isEmpty
+                  ? 'arsin'
+                  : settings.lanShareUsername,
+              'password': settings.lanSharePassword,
+            },
+          ],
+      });
+    }
 
     if (enableTunInbound) {
       inbounds.add({
@@ -61,40 +85,173 @@ class SingBoxConfigBuilder {
       });
     }
 
+    // Smart LAN VPN Sharing inbound (0.0.0.0:<lanSharePort>, HTTP + SOCKS5)
+    if (settings.enableLanShare) {
+      inbounds.add({
+        'type': 'mixed',
+        'tag': 'lan-share-in',
+        'listen': '0.0.0.0',
+        'listen_port': settings.lanSharePort,
+        if (settings.lanShareAuthEnabled && settings.lanSharePassword.isNotEmpty)
+          'users': [
+            {
+              'username': settings.lanShareUsername.isEmpty
+                  ? 'arsin'
+                  : settings.lanShareUsername,
+              'password': settings.lanSharePassword,
+            },
+          ],
+      });
+    }
+
+    // Optional Direct Bypass Port
+    if (settings.enableDirectPort) {
+      inbounds.add({
+        'type': 'mixed',
+        'tag': 'direct-in',
+        'listen': settings.enableLanShare ? '0.0.0.0' : '127.0.0.1',
+        'listen_port': settings.directPort,
+      });
+    }
+
+    // GeoLocation & Ad-Block Rule-Sets (sing-box 1.14 remote binary .srs)
+    final ruleSets = <Map<String, dynamic>>[];
     final routeRules = <Map<String, dynamic>>[
       {'action': 'sniff'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
     ];
 
+    if (settings.enableDirectPort) {
+      routeRules.add({
+        'inbound': ['direct-in'],
+        'outbound': 'direct',
+      });
+    }
+
+    // 1. Bypass LAN (Direct)
     if (settings.bypassLan) {
       routeRules.add({'ip_is_private': true, 'outbound': 'direct'});
     }
 
+    // 2. Microsoft Services (Direct)
+    if (settings.bypassMicrosoft) {
+      if (settings.enableGeoRuleSets) {
+        ruleSets.add({
+          'tag': 'geosite-microsoft',
+          'type': 'remote',
+          'format': 'binary',
+          'url': _microsoftRuleSetUrl,
+          'download_detour': 'proxy',
+          'update_interval': '48h',
+        });
+        routeRules.add({
+          'rule_set': ['geosite-microsoft'],
+          'outbound': 'direct',
+        });
+      }
+      routeRules.add({
+        'domain_suffix': const [
+          'microsoft.com',
+          'windowsupdate.com',
+          'windows.com',
+          'live.com',
+          'office.com',
+          'office365.com',
+          'msftconnecttest.com',
+          'xboxlive.com',
+          'bing.com',
+          'azureedge.net',
+          'msn.com',
+          'visualstudio.com',
+        ],
+        'outbound': 'direct',
+      });
+    }
+
+    // 3. Block QUIC if enabled
     if (settings.blockQuic) {
       routeRules.add({'network': 'udp', 'port': 443, 'action': 'reject'});
     }
 
+    // 4. Ads & Malware Blocking (Reject)
     if (settings.blockAds) {
+      if (settings.enableGeoRuleSets) {
+        ruleSets.addAll([
+          {
+            'tag': 'geosite-ads',
+            'type': 'remote',
+            'format': 'binary',
+            'url': _adsRuleSetUrl,
+            'download_detour': 'proxy',
+            'update_interval': '24h',
+          },
+          {
+            'tag': 'geosite-malware',
+            'type': 'remote',
+            'format': 'binary',
+            'url': _malwareRuleSetUrl,
+            'download_detour': 'proxy',
+            'update_interval': '24h',
+          },
+        ]);
+        routeRules.add({
+          'rule_set': ['geosite-ads', 'geosite-malware'],
+          'action': 'reject',
+        });
+      }
       routeRules.add({
-        'domain_suffix': [
+        'domain_suffix': const [
           'doubleclick.net',
           'googlesyndication.com',
           'googleadservices.com',
           'adservice.google.com',
           'ads.youtube.com',
+          'yektanet.com',
+          'mediaad.org',
+          'sabavision.com',
         ],
         'action': 'reject',
       });
     }
 
+    // 5. Iran / Regional Sites & GeoIP Bypass (Direct without VPN!)
     final regionSuffixes = settings.bypassLocalRegion
         ? _regionBypassSuffixes(settings.region)
         : const <String>[];
+    final useIranGeoSets = settings.bypassLocalRegion &&
+        settings.region == RegionPreset.iran &&
+        settings.enableGeoRuleSets;
+
+    if (useIranGeoSets) {
+      ruleSets.addAll([
+        {
+          'tag': 'geosite-ir',
+          'type': 'remote',
+          'format': 'binary',
+          'url': _iranGeoSiteUrl,
+          'download_detour': 'proxy',
+          'update_interval': '24h',
+        },
+        {
+          'tag': 'geoip-ir',
+          'type': 'remote',
+          'format': 'binary',
+          'url': _iranGeoIpUrl,
+          'download_detour': 'proxy',
+          'update_interval': '24h',
+        },
+      ]);
+      routeRules.add({
+        'rule_set': ['geosite-ir', 'geoip-ir'],
+        'outbound': 'direct',
+      });
+    }
+
     if (regionSuffixes.isNotEmpty) {
       routeRules.add({'domain_suffix': regionSuffixes, 'outbound': 'direct'});
     }
 
-    // Native sing-box 1.12–1.14 typed DNS servers
+    // Native sing-box 1.14 typed DNS servers
     final dnsServers = <Map<String, dynamic>>[
       parseDnsServer(
         tag: 'remote-dns',
@@ -105,11 +262,34 @@ class SingBoxConfigBuilder {
         tag: 'direct-dns',
         raw: settings.directDns,
       ),
+      if (settings.enableFakeDns)
+        {
+          'tag': 'fakeip-dns',
+          'type': 'fakeip',
+          'inet4_range': '198.18.0.0/15',
+          if (settings.ipv6Mode != Ipv6Mode.disable)
+            'inet6_range': 'fc00::/18',
+        },
     ];
 
     final dnsRules = <Map<String, dynamic>>[];
+    if (useIranGeoSets) {
+      dnsRules.add({
+        'rule_set': ['geosite-ir'],
+        'server': 'direct-dns',
+      });
+    }
     if (regionSuffixes.isNotEmpty) {
-      dnsRules.add({'domain_suffix': regionSuffixes, 'server': 'direct-dns'});
+      dnsRules.add({
+        'domain_suffix': regionSuffixes,
+        'server': 'direct-dns',
+      });
+    }
+    if (settings.enableFakeDns) {
+      dnsRules.add({
+        'query_type': ['A', 'AAAA'],
+        'server': 'fakeip-dns',
+      });
     }
 
     return {
@@ -121,22 +301,26 @@ class SingBoxConfigBuilder {
         'servers': dnsServers,
         if (dnsRules.isNotEmpty) 'rules': dnsRules,
         'final': 'remote-dns',
-        'strategy': settings.ipv6Mode == Ipv6Mode.disable
-            ? 'ipv4_only'
-            : (settings.ipv6Mode == Ipv6Mode.prefer
-                ? 'prefer_ipv6'
-                : 'prefer_ipv4'),
+        'strategy': settings.remoteDnsStrategy.singBoxValue,
       },
       'inbounds': inbounds,
       'outbounds': outbounds,
       if (endpoints.isNotEmpty) 'endpoints': endpoints,
       'route': {
+        if (ruleSets.isNotEmpty) 'rule_set': ruleSets,
         'rules': routeRules,
         'final': 'proxy',
         'auto_detect_interface': true,
-        'default_domain_resolver': 'direct-dns',
+        'default_domain_resolver': {
+          'server': 'direct-dns',
+          'strategy': settings.directDnsStrategy.singBoxValue,
+        },
       },
       'experimental': {
+        'cache_file': {
+          'enabled': true,
+          'store_fakeip': settings.enableFakeDns,
+        },
         'clash_api': {
           'external_controller': '127.0.0.1:${settings.clashApiPort}',
         },
@@ -144,8 +328,7 @@ class SingBoxConfigBuilder {
     };
   }
 
-  /// Parses DNS string (e.g. `https://1.1.1.1/dns-query`, `tls://8.8.8.8`, `1.1.1.1`, `local`)
-  /// into sing-box 1.12–1.14 typed DNS server JSON.
+  /// Parses DNS string into sing-box 1.12–1.14 typed DNS server JSON.
   static Map<String, dynamic> parseDnsServer({
     required String tag,
     required String raw,
@@ -461,7 +644,7 @@ class SingBoxConfigBuilder {
       'insecure': p['insecure'] == true,
     };
 
-    final fp = (p['fp'] ?? 'chrome').toString();
+    final fp = (p['fp'] ?? (settings.useSystemTls ? '' : 'chrome')).toString();
     if (fp.isNotEmpty) {
       tls['utls'] = {'enabled': true, 'fingerprint': fp};
     }
@@ -494,7 +677,7 @@ class SingBoxConfigBuilder {
   static List<String> _regionBypassSuffixes(RegionPreset region) {
     switch (region) {
       case RegionPreset.iran:
-        return [
+        return const [
           'ir',
           'shaparak.ir',
           'bmi.ir',
@@ -502,13 +685,18 @@ class SingBoxConfigBuilder {
           'aparat.com',
           'divar.ir',
           'snapp.ir',
+          'rubika.ir',
+          'eitaa.com',
+          'bale.ai',
+          'telewebion.com',
+          'filimo.com',
         ];
       case RegionPreset.russia:
-        return ['ru', 'rf', 'su', 'yandex.ru', 'vk.com'];
+        return const ['ru', 'rf', 'su', 'yandex.ru', 'vk.com'];
       case RegionPreset.china:
-        return ['cn', 'baidu.com', 'qq.com', 'taobao.com'];
+        return const ['cn', 'baidu.com', 'qq.com', 'taobao.com'];
       case RegionPreset.global:
-        return [];
+        return const [];
     }
   }
 }

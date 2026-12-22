@@ -1,0 +1,131 @@
+name: ArsinFreeNet CI & Multi-Platform Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: '3.27.4'
+  SING_BOX_VERSION: '1.14.10'
+
+jobs:
+  analyze_and_test:
+    name: Analyze & Unit/Widget Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  build_android:
+    name: Build Android Phone & Android TV APK
+    needs: analyze_and_test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Download Official sing-box Android Cores (arm64 + armv7)
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a /tmp/sb
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-android-arm64.tar.gz" -o /tmp/sb/arm64.tar.gz
+          tar -xzf /tmp/sb/arm64.tar.gz -C /tmp/sb
+          cp "/tmp/sb/sing-box-${SING_BOX_VERSION}-android-arm64/sing-box" android/app/src/main/jniLibs/arm64-v8a/libsingbox.so
+
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-android-arm.tar.gz" -o /tmp/sb/arm.tar.gz
+          tar -xzf /tmp/sb/arm.tar.gz -C /tmp/sb
+          cp "/tmp/sb/sing-box-${SING_BOX_VERSION}-android-arm/sing-box" android/app/src/main/jniLibs/armeabi-v7a/libsingbox.so
+
+      - name: Build Official hev-socks5-tunnel JNI for Android VPN TUN
+        run: |
+          NDK_DIR=$(ls -d "$ANDROID_SDK_ROOT/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$NDK_DIR" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264"
+            NDK_DIR="$ANDROID_SDK_ROOT/ndk/26.3.11579264"
+          fi
+          mkdir -p /tmp/hev/jni
+          git clone --depth 1 --recursive https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev/jni
+          cd /tmp/hev
+          "$NDK_DIR/ndk-build" \
+            NDK_PROJECT_PATH=/tmp/hev \
+            APP_BUILD_SCRIPT=/tmp/hev/jni/Android.mk \
+            "APP_ABI=arm64-v8a armeabi-v7a" \
+            APP_PLATFORM=android-21 \
+            "APP_CFLAGS=-O3 -DPKGNAME=ir/arsinfreenet/vpn -DCLSNAME=TProxyService" \
+            -j$(nproc)
+          cp /tmp/hev/libs/arm64-v8a/libhev-socks5-tunnel.so "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/"
+          cp /tmp/hev/libs/armeabi-v7a/libhev-socks5-tunnel.so "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/armeabi-v7a/"
+
+      - name: Build Release APKs (Universal + Split ABI)
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64,android-arm
+          flutter build apk --release --split-per-abi --target-platform android-arm64,android-arm
+          mkdir -p dist_android
+          cp build/app/outputs/flutter-apk/app-release.apk dist_android/ArsinFreeNet-android-phone-tv-universal.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_android/ArsinFreeNet-android-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_android/ArsinFreeNet-android-tv-armeabi-v7a.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArsinFreeNet-Android-APKs
+          path: dist_android/*.apk
+
+  build_windows:
+    name: Build Windows x64 Desktop
+    needs: analyze_and_test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Prepare Windows Runner & Build Release
+        shell: pwsh
+        run: |
+          Copy-Item -Path "windows/runner/resources/app_icon.ico" -Destination "$env:TEMP/arsin_app_icon.ico" -Force
+          if (-not (Test-Path "windows/CMakeLists.txt")) {
+            flutter create --platforms=windows --project-name=arsin_freenet .
+          }
+          Copy-Item -Path "$env:TEMP/arsin_app_icon.ico" -Destination "windows/runner/resources/app_icon.ico" -Force
+          (Get-Content "windows/runner/main.cpp") -replace 'arsin_freenet', 'ArsinFreeNet' | Set-Content "windows/runner/main.cpp"
+          flutter pub get
+          flutter build windows --release
+
+      - name: Bundle Official sing-box Windows x64 Core & Package ZIP
+        shell: pwsh
+        run: |
+          $ver = $env:SING_BOX_VERSION
+          $zipPath = "$env:TEMP/sing-box-win.zip"
+          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v$ver/sing-box-$ver-windows-amd64.zip" -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath "$env:TEMP/sing-box-win" -Force
+          $coreDest = "build/windows/x64/runner/Release/data/core"
+          New-Item -ItemType Directory -Force -Path $coreDest | Out-Null
+          Copy-Item -Path "$env:TEMP/sing-box-win/sing-box-$ver-windows-amd64/sing-box.exe" -Destination "$coreDest/sing-box.exe" -Force
+          New-Item -ItemType Directory -Force -Path "dist_windows" | Out-Null
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "dist_windows/ArsinFreeNet-windows-x64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArsinFreeNet-Windows-x64
+          path: dist_windows/ArsinFreeNet-windows-x64.zip

@@ -1,0 +1,89 @@
+# 🛡️ ArsinFreeNet
+
+**نرم‌افزار رایگان، متن‌باز و دو‌زبانه (فارسی / انگلیسی) برای اتصال آزاد به اینترنت — برای ویندوز، گوشی اندروید و تلویزیون اندروید (Android TV)**
+
+**Free, open-source, bilingual (Persian / English) universal VPN client for Windows, Android Phones, and Android TV.**
+
+---
+
+## ✨ ویژگی‌ها (Features)
+
+- 🌐 **کاملاً دو‌زبانه (فارسی راست‌به‌چپ + انگلیسی چپ‌به‌راست)** با فونت رسمی فارسی **وزیرمتن (Vazirmatn)** و دکمه تغییر سریع زبان.
+- 💻📱📺 **یکپارچه برای سه پلتفرم**:
+  - **ویندوز (Windows x64)**: هسته رسمی `sing-box` همراه با حالت System Proxy (بدون نیاز به دسترسی ادمین) و حالت VPN کامل (TUN).
+  - **گوشی اندروید (Android)**: سرویس بومی `VpnService` + `sing-box` + `hev-socks5-tunnel`.
+  - **تلویزیون اندروید (Android TV)**: پشتیبانی کامل از کنترل (D-Pad Focus Highlight)، بنر رسمی لانچر تلویزیون (`LEANBACK_LAUNCHER`) و پشتیبانی از پردازنده‌های `arm64-v8a` و `armeabi-v7a`.
+- 📡 **خواندن زنده لیست اشتراک‌ها از گیت‌هاب (`aneek0/goida-vpn-configs`)**:
+  - با زدن دکمه **«افزودن ساب / Add Subscription»** لیست زنده از گیت‌هاب خوانده می‌شود.
+  - نمایش **نام مخزن گیت‌هاب منبع** و **تاریخ و ساعت آخرین بروزرسانی** در کنار هر اشتراک.
+  - انتخاب دلخواه اشتراک‌ها (تکی، گروهی، یا انتخاب پیشنهادی شامل فایل ۲۶ ویژه عبور از SNI/CIDR).
+  - مدیریت هوشمند فایل‌های بسیار حجیم (محدودیت ایمن خواندن برای جلوگیری از پر شدن رم در تلویزیون اندروید).
+- 🗂️ **صفحه اختصاصی کانفیگ‌ها برای هر اشتراک**:
+  - کلیک روی هر اشتراک شما را مستقیم به صفحه کانفیگ‌های همان ساب هدایت می‌کند.
+  - فیلتر بر اساس پروتکل، جستجو، **تست پینگ تکی و گروهی (Ping All)**، **مرتب‌سازی بر اساس پینگ** و **اتصال به سریع‌ترین سرور**.
+- ⚡ **پشتیبانی از انواع پروتکل‌های VPN** (با قدرت هسته `sing-box`):
+  - `VLESS` (Reality / TLS / WS / gRPC / HTTPUpgrade / Vision)
+  - `VMess`, `Trojan`, `Shadowsocks`, `Hysteria2`, `Hysteria`, `TUIC`, `WireGuard`, `SOCKS5`, `HTTP`, `SSH`
+- 📊 **مانیتورینگ لحظه‌ای و کل مصرف ترافیک**:
+  - نمایش سرعت **دانلود لحظه‌ای**، **آپلود لحظه‌ای**، نمودار زنده و **حجم کل دانلود و آپلود**.
+- ⚙️ **تنظیمات حرفه‌ای و ظاهر سبک الهام‌گرفته از Hiddify**:
+  - پیش‌تنظیم منطقه **ایران** (عبور مستقیم دامنه‌های `.ir` و شبکه محلی)، تنظیمات **DNS**، **ترفندهای TLS (TLS Fragment)** برای عبور از فیلترینگ شدید، تم تاریک/AMOLED/روشن، بکاپ JSON و صفحه گزارش زنده (Logs).
+- 🔄 **معماری ماژولار و قابلیت ارتقا (Auto-Update Ready)**:
+  - بررسی خودکار نسخه‌های جدید از GitHub Releases (`ArsinShaabani/ArsinFreeNet`) و دانلود تک‌کلیکی نسخه جدید.
+
+---
+
+## 🏗️ معماری پروژه (Architecture)
+
+```text
+ArsinFreeNet
+├── lib/
+│   ├── core/          # Constants, Material 3 Theme (Dark/AMOLED/Light), Formatters
+│   ├── l10n/          # Complete Bilingual Persian (RTL) & English (LTR) strings
+│   ├── models/        # VpnConfig, SubscriptionItem, AppSettings, TrafficStats
+│   ├── services/
+│   │   ├── catalog/   # Live GitHub goida-vpn-configs README parser & safe streamer
+│   │   ├── parser/    # Universal multi-protocol URI & Base64 subscription parser
+│   │   ├── singbox/   # sing-box 1.11–1.14 JSON config generator (Iran rules + TLS Fragment)
+│   │   ├── ping/      # Concurrent TCP ping & Clash API URL delay tester
+│   │   ├── vpn/       # Cross-platform Windows & Android sing-box engine controller
+│   │   ├── storage/   # Local persistence & JSON backup exporter
+│   │   └── updater/   # GitHub Releases self-update checker
+│   ├── providers/     # Reactive AppController state management
+│   └── presentation/  # Home, Subscriptions, Configs, Settings, Logs, TV Focus Cards
+├── android/           # Native Kotlin VpnService + hev-socks5-tunnel JNI + Android TV Leanback
+└── .github/workflows/ # Automated CI tests + Multi-platform Windows & Android APK Releases
+```
+
+---
+
+## 📥 دانلود و نصب (Download & Install)
+
+از بخش **[Releases](https://github.com/ArsinShaabani/ArsinFreeNet/releases)** نسخه مناسب دستگاه خود را دانلود کنید:
+
+- **Windows (x64)**: فایل `ArsinFreeNet-windows-x64.zip` را اکسترکت و `arsin_freenet.exe` را اجرا کنید.
+- **Android Phone**: فایل `ArsinFreeNet-android-arm64-v8a.apk` یا نسخه همگانی `ArsinFreeNet-android-phone-tv-universal.apk` را نصب کنید.
+- **Android TV**: فایل `ArsinFreeNet-android-phone-tv-universal.apk` (یا `armeabi-v7a` برای تلویزیون‌های ۳۲بیتی) را نصب کنید.
+
+---
+
+## 🛠️ ساخت از سورس (Build from Source)
+
+```bash
+git clone https://github.com/ArsinShaabani/ArsinFreeNet.git
+cd ArsinFreeNet
+flutter pub get
+flutter test
+```
+
+برای دریافت خودکار هسته‌های `sing-box` و ساخت نسخه نهایی، گردش‌کارهای `.github/workflows/ci.yml` و `.github/workflows/release.yml` به صورت خودکار فایل‌های اجرایی ویندوز و اندروید را تولید می‌کنند.
+
+---
+
+## ❤️ هدف پروژه
+
+**ArsinFreeNet** کاملاً رایگان و متن‌باز است و با هدف کمک به دسترسی آزاد، امن و پایدار مردم ایران به اینترنت آزاد توسعه یافته است. مشارکت (Pull Request / Issue) شما همیشه ارزشمند است!
+
+## 📜 License
+
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)**.

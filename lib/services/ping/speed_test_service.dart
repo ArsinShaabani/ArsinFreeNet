@@ -121,10 +121,10 @@ class SpeedTestService {
     for (final rawUrl in _downloadUrls) {
       HttpClient? client;
       try {
-        client = HttpClient()
-          ..connectionTimeout = const Duration(seconds: 5)
-          ..badCertificateCallback = (_, __, ___) => true
-          ..findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+        client = HttpClient();
+        client.connectionTimeout = const Duration(seconds: 5);
+        client.badCertificateCallback = (_, __, ___) => true;
+        client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
 
         final req = await client.getUrl(Uri.parse(rawUrl)).timeout(timeout);
         req.headers.set(HttpHeaders.userAgentHeader, 'ArsinFreeNet-SpeedTest');
@@ -167,10 +167,10 @@ class SpeedTestService {
     for (final rawUrl in _uploadUrls) {
       HttpClient? client;
       try {
-        client = HttpClient()
-          ..connectionTimeout = const Duration(seconds: 5)
-          ..badCertificateCallback = (_, __, ___) => true
-          ..findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+        client = HttpClient();
+        client.connectionTimeout = const Duration(seconds: 5);
+        client.badCertificateCallback = (_, __, ___) => true;
+        client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
 
         final req = await client.postUrl(Uri.parse(rawUrl)).timeout(timeout);
         req.headers.set(HttpHeaders.contentTypeHeader, 'application/octet-stream');

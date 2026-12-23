@@ -39,6 +39,7 @@ android/key.properties
 # Windows native build & downloaded core binaries
 windows/flutter/ephemeral/
 core_bin/
+releases/
 *.exe
 *.dll
 !windows/runner/resources/*.ico

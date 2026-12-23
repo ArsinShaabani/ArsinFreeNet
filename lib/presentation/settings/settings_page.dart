@@ -911,29 +911,46 @@ class _SettingsPageState extends State<SettingsPage> {
 
               const SizedBox(height: 18),
 
-              // Freedom Mission Footer
+              // Brand Banner + Freedom Mission Footer
               Container(
-                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: AppTheme.persianGold.withValues(alpha: 0.28),
+                  ),
                   gradient: LinearGradient(
                     colors: [
                       AppTheme.primaryIndigo.withValues(alpha: 0.14),
                       AppTheme.connectedEmerald.withValues(alpha: 0.14),
                     ],
                   ),
-                  borderRadius: BorderRadius.circular(16),
                 ),
+                clipBehavior: Clip.antiAlias,
                 child: Column(
                   children: [
-                    Text(
-                      'ArsinFreeNet • v${controller.installedVersion}',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    Image.asset(
+                      'assets/images/brand_banner.png',
+                      height: 135,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      s.freeForIranBanner,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall,
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        children: [
+                          Text(
+                            'ArsinFreeNet • v${controller.installedVersion}',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            s.freeForIranBanner,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),

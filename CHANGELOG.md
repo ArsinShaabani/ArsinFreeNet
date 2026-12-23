@@ -2,6 +2,22 @@
 
 All notable changes to **ArsinFreeNet** will be documented in this file.
 
+## [1.1.0] - 2026-12-23
+### Fixed
+- **Android VPN No-Internet Root-Cause Fix**:
+  - Switched default direct DNS to `local` (ISP system resolver, never blocked on Iranian mobile/Wi-Fi ISPs).
+  - Drained `libsingbox.so` stdout/stderr on a dedicated daemon thread in `ArsinVpnService` (prevented 64KB Android pipe buffer deadlock) and exposed live Android core logs to the app.
+  - Verified `127.0.0.1:<mixedPort>` readiness before opening the Android `VpnService` TUN interface (no more silent dead VPN states).
+  - Tuned `hev-socks5-tunnel` (`10.10.14.1/30`, MTU `8500`, 300s TCP / 60s UDP timeouts, optional SOCKS5 auth, and `setUnderlyingNetworks(null)` for smooth Wi-Fi/Cellular handoffs).
+- **Accurate Traffic Accounting**: Fixed lifetime byte compounding bug; now polls exact cumulative byte counters from `sing-box` Clash API `/connections` and adds a 1-tap Reset Stats action.
+- **Real End-to-End VPN Ping**: Replaced fake TCP SYN ping with an ephemeral `sing-box` URL-test core on both Windows and Android (Phone & TV) that verifies real HTTP 204 internet connectivity through every protocol.
+
+### Added
+- **Ancient Persian × Avenerix Brand Identity**: Custom brushed-platinum winged Persian arch & Persepolis lotus emblem across Windows `.ico`, Android mipmaps, Android TV Leanback banner, in-app header, and README.
+- **Keep-Alive & Auto-Reconnect Watchdog**: Dialer TCP keep-alive (`30s`/`15s`), WireGuard persistent keepalive (`25s`), and 25s live tunnel health probes with automatic reconnect & smart sibling failover.
+- **Default 100 Configs per Subscription**: Fast, lightweight syncing and rapid real URL-test pinging.
+- **Separate Android & Windows CI/CD Templates**: `ci_templates/release-android.yml` and `ci_templates/release-windows.yml`.
+
 ## [1.0.0] - 2026-12-22
 ### Added
 - Full bilingual Persian (RTL with bundled Vazirmatn font) and English (LTR) interface.

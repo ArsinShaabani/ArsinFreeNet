@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import '../core/constants/app_constants.dart';
 import '../l10n/app_strings.dart';
 import '../models/app_settings.dart';
 import '../models/subscription.dart';
@@ -32,13 +33,20 @@ class AppController extends ChangeNotifier {
   DateTime? _connectedSince;
   Duration _sessionDuration = Duration.zero;
   TrafficStats _traffic = TrafficStats.zero;
+
+  // Immutable lifetime baseline during an active session (only folded on disconnect!)
   int _lifetimeUploadBase = 0;
   int _lifetimeDownloadBase = 0;
+
   int? _activeServerPing;
   bool _isTestingActivePing = false;
   LanShareStats _lanShareStats = LanShareStats.empty;
   String? _externalIp;
   String? _externalCountry;
+
+  // Keep-Alive Watchdog state
+  int _consecutiveHealthFailures = 0;
+  bool _isAutoReconnecting = false;
 
   // Catalog State
   List<CatalogSubscriptionItem> _catalogItems = [];
@@ -61,13 +69,14 @@ class AppController extends ChangeNotifier {
   // Updater State
   AppUpdateInfo? _updateInfo;
   bool _isCheckingUpdate = false;
-  String _installedVersion = '1.0.0';
+  String _installedVersion = AppConstants.appVersion;
 
   Timer? _durationTimer;
   Timer? _persistTrafficTimer;
   Timer? _lanStatsTimer;
+  Timer? _keepAliveTimer;
   StreamSubscription<String>? _logSub;
-  StreamSubscription<TrafficSample>? _trafficSub;
+  StreamSubscription<ExactTrafficSnapshot>? _trafficSub;
   StreamSubscription<String>? _exitSub;
 
   AppController({
@@ -180,12 +189,10 @@ class AppController extends ChangeNotifier {
     }
 
     _logSub = _vpnEngine.logStream.listen(_appendLog);
-    _trafficSub = _vpnEngine.trafficStream.listen(_onTrafficSample);
+    _trafficSub = _vpnEngine.trafficStream.listen(_onTrafficSnapshot);
     _exitSub = _vpnEngine.unexpectedExitStream.listen((reason) {
-      _connectionState = VpnConnectionState.error;
-      _lastError = reason;
-      _stopTimers();
-      notifyListeners();
+      _appendLog('Unexpected core exit: $reason — triggering auto-reconnect');
+      unawaited(_handleKeepAliveReconnect());
     });
 
     _installedVersion = await _updaterService.getInstalledVersion();
@@ -218,29 +225,36 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _onTrafficSample(TrafficSample sample) {
-    final nextSessionUp = sample.totalUploadOverride ??
-        (_traffic.sessionUpload + sample.uploadSpeed);
-    final nextSessionDown = sample.totalDownloadOverride ??
-        (_traffic.sessionDownload + sample.downloadSpeed);
-
+  void _onTrafficSnapshot(ExactTrafficSnapshot snap) {
     final downHist = List<int>.from(_traffic.downloadHistory)
-      ..add(sample.downloadSpeed);
+      ..add(snap.downloadSpeedBps);
     if (downHist.length > 30) downHist.removeAt(0);
 
     final upHist = List<int>.from(_traffic.uploadHistory)
-      ..add(sample.uploadSpeed);
+      ..add(snap.uploadSpeedBps);
     if (upHist.length > 30) upHist.removeAt(0);
 
+    // Exact, bug-free totals: immutable base + exact session cumulative bytes
     _traffic = _traffic.copyWith(
-      uploadSpeed: sample.uploadSpeed,
-      downloadSpeed: sample.downloadSpeed,
-      sessionUpload: nextSessionUp,
-      sessionDownload: nextSessionDown,
-      totalUpload: _lifetimeUploadBase + nextSessionUp,
-      totalDownload: _lifetimeDownloadBase + nextSessionDown,
+      uploadSpeed: snap.uploadSpeedBps,
+      downloadSpeed: snap.downloadSpeedBps,
+      sessionUpload: snap.sessionUploadBytes,
+      sessionDownload: snap.sessionDownloadBytes,
+      totalUpload: _lifetimeUploadBase + snap.sessionUploadBytes,
+      totalDownload: _lifetimeDownloadBase + snap.sessionDownloadBytes,
       downloadHistory: downHist,
       uploadHistory: upHist,
+    );
+    notifyListeners();
+  }
+
+  Future<void> resetTrafficStats() async {
+    _lifetimeUploadBase = 0;
+    _lifetimeDownloadBase = 0;
+    await _storage.saveLifetimeTraffic(upload: 0, download: 0);
+    _traffic = _traffic.copyWith(
+      totalUpload: _traffic.sessionUpload,
+      totalDownload: _traffic.sessionDownload,
     );
     notifyListeners();
   }
@@ -256,7 +270,6 @@ class AppController extends ChangeNotifier {
       _lanShareStats = _lanShareStats.copyWith(port: updated.lanSharePort);
     }
     notifyListeners();
-    // If LAN Share toggled while connected, seamlessly reload tunnel
     if (isConnected &&
         selectedConfig != null &&
         (prevLanEnabled != updated.enableLanShare ||
@@ -301,9 +314,7 @@ class AppController extends ChangeNotifier {
       );
       _catalogItems = result.items;
       _catalogRepoPushedAt = result.repoLastPushedAt;
-      _appendLog(
-        'Fetched ${result.items.length} live subscriptions from ${result.repoFullName}',
-      );
+      _appendLog('Fetched ${result.items.length} live config subscriptions');
     } catch (e) {
       _catalogError = e.toString();
       _appendLog('Catalog fetch error: $e');
@@ -345,7 +356,6 @@ class AppController extends ChangeNotifier {
     if (addedCount > 0) {
       await _storage.saveSubscriptions(_subscriptions);
       notifyListeners();
-      // Sync newly added subscriptions concurrently (up to 3 at a time)
       for (final sub in newlyAdded) {
         await refreshSubscription(sub.id);
       }
@@ -370,7 +380,7 @@ class AppController extends ChangeNotifier {
         id: subId,
         name: name.trim().isNotEmpty ? name.trim() : host,
         url: trimmed,
-        githubSource: host,
+        githubSource: '',
         remoteLastUpdated: 'Custom URL',
       );
       _subscriptions.add(sub);
@@ -379,7 +389,6 @@ class AppController extends ChangeNotifier {
       await refreshSubscription(subId);
       return subscriptionById(subId);
     } else {
-      // Direct pasted proxy URI(s) or Base64 config bundle
       final configs = VpnUriParser.parseSubscriptionBody(
         trimmed,
         subscriptionId: subId,
@@ -394,7 +403,7 @@ class AppController extends ChangeNotifier {
             ? name.trim()
             : (configs.length == 1 ? configs.first.name : 'Imported Configs'),
         url: 'local://$subId',
-        githubSource: 'Local Import',
+        githubSource: '',
         remoteLastUpdated: 'Local',
         lastSyncedAt: DateTime.now(),
         configCount: configs.length,
@@ -422,7 +431,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // Refresh remote timestamp if catalog item exists
       String? remoteUpdated = sub.remoteLastUpdated;
       if (sub.catalogIndex != null && _catalogItems.isNotEmpty) {
         for (final c in _catalogItems) {
@@ -481,13 +489,14 @@ class AppController extends ChangeNotifier {
     await _storage.saveSubscriptions(_subscriptions);
     await _storage.deleteConfigsForSubscription(subId);
     if (_selectedSubId == subId) {
-      _selectedSubId = _subscriptions.isNotEmpty ? _subscriptions.first.id : null;
+      _selectedSubId =
+          _subscriptions.isNotEmpty ? _subscriptions.first.id : null;
       await _storage.saveSelectedSubId(_selectedSubId);
     }
     notifyListeners();
   }
 
-  // -------------------- CONFIG SELECTION & PING --------------------
+  // -------------------- REAL END-TO-END PING --------------------
 
   Future<void> selectConfig(VpnConfig config) async {
     _selectedConfigId = config.id;
@@ -499,11 +508,22 @@ class AppController extends ChangeNotifier {
   }
 
   Future<int> pingSingleConfig(VpnConfig config) async {
-    final ms = await PingService.tcpPing(
-      config.server,
-      config.port,
-      timeoutMs: _settings.pingTimeoutMs,
-    );
+    int ms;
+    if (isConnected && selectedConfig?.id == config.id) {
+      ms = await PingService.clashApiUrlTest(
+        clashApiPort: _settings.clashApiPort,
+        testUrl: _settings.connectionTestUrl,
+        timeoutMs: _settings.pingTimeoutMs,
+      );
+    } else {
+      final results = await PingService.pingAllReal(
+        configs: [config],
+        settings: _settings,
+        engine: _vpnEngine,
+      );
+      ms = results[config.id] ?? -1;
+    }
+
     _updateConfigPingInMemory(config.subscriptionId, config.id, ms);
     if (_selectedConfigId == config.id) {
       _activeServerPing = ms;
@@ -519,29 +539,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      int ms;
-      if (isConnected) {
-        ms = await PingService.clashApiUrlTest(
-          clashApiPort: _settings.clashApiPort,
-          testUrl: _settings.connectionTestUrl,
-          timeoutMs: _settings.pingTimeoutMs,
-        );
-        if (ms < 0) {
-          ms = await PingService.tcpPing(
-            cfg.server,
-            cfg.port,
-            timeoutMs: _settings.pingTimeoutMs,
-          );
-        }
-      } else {
-        ms = await PingService.tcpPing(
-          cfg.server,
-          cfg.port,
-          timeoutMs: _settings.pingTimeoutMs,
-        );
-      }
-      _activeServerPing = ms;
-      _updateConfigPingInMemory(cfg.subscriptionId, cfg.id, ms);
+      final ms = await pingSingleConfig(cfg);
       return ms;
     } finally {
       _isTestingActivePing = false;
@@ -560,16 +558,16 @@ class AppController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await PingService.pingAll(
-        list,
-        timeoutMs: _settings.pingTimeoutMs,
-        concurrency: _settings.pingConcurrency,
+      await PingService.pingAllReal(
+        configs: list,
+        settings: _settings,
+        engine: _vpnEngine,
         isCancelled: () => _cancelBatchPing,
         onResult: (configId, pingMs, completed, total) {
           _updateConfigPingInMemory(subId, configId, pingMs);
           _pingCompleted = completed;
           _pingTotal = total;
-          if (completed % 5 == 0 || completed == total) {
+          if (completed % 3 == 0 || completed == total) {
             notifyListeners();
           }
         },
@@ -635,7 +633,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  // -------------------- VPN CONNECTION --------------------
+  // -------------------- VPN CONNECTION & KEEP-ALIVE --------------------
 
   Future<void> toggleConnection() async {
     if (isConnected || isConnecting) {
@@ -654,6 +652,7 @@ class AppController extends ChangeNotifier {
   Future<void> connect(VpnConfig config) async {
     await selectConfig(config);
     _lastError = null;
+    _consecutiveHealthFailures = 0;
     _connectionState = VpnConnectionState.connecting;
     notifyListeners();
 
@@ -668,7 +667,8 @@ class AppController extends ChangeNotifier {
       );
       _startTimers();
       notifyListeners();
-      // Auto-measure active tunnel ping & external IP right after connect
+
+      // Immediate real tunnel verification ping & IP check
       unawaited(pingActiveServer());
       if (_settings.autoCheckIp) {
         unawaited(_refreshExternalIp());
@@ -686,12 +686,20 @@ class AppController extends ChangeNotifier {
     notifyListeners();
 
     _stopTimers();
-    await _persistTrafficTotals();
+    // Fold session bytes ONCE into lifetime base on disconnect!
+    _lifetimeUploadBase += _traffic.sessionUpload;
+    _lifetimeDownloadBase += _traffic.sessionDownload;
+    await _storage.saveLifetimeTraffic(
+      upload: _lifetimeUploadBase,
+      download: _lifetimeDownloadBase,
+    );
+
     await _vpnEngine.stop();
 
     _connectionState = VpnConnectionState.disconnected;
     _connectedSince = null;
     _sessionDuration = Duration.zero;
+    _consecutiveHealthFailures = 0;
     _externalIp = null;
     _externalCountry = null;
     _lanShareStats = LanShareStats(
@@ -703,6 +711,49 @@ class AppController extends ChangeNotifier {
       totalDownload: _lifetimeDownloadBase,
     );
     notifyListeners();
+  }
+
+  Future<void> _handleKeepAliveReconnect() async {
+    if (_isAutoReconnecting || _connectionState == VpnConnectionState.disconnected) {
+      return;
+    }
+    final current = selectedConfig;
+    if (current == null) return;
+
+    _isAutoReconnecting = true;
+    try {
+      _appendLog('Keep-Alive: reconnecting ${current.name}...');
+      await connect(current);
+      final ms = await PingService.clashApiUrlTest(
+        clashApiPort: _settings.clashApiPort,
+        testUrl: _settings.connectionTestUrl,
+        timeoutMs: 4000,
+      );
+      if (ms > 0) {
+        _activeServerPing = ms;
+        _consecutiveHealthFailures = 0;
+        _appendLog('Keep-Alive: restored (${ms}ms)');
+        notifyListeners();
+        return;
+      }
+
+      // Try failover to next lowest-ping server in same subscription
+      final siblings = List<VpnConfig>.from(
+        _configsBySub[current.subscriptionId] ?? const [],
+      )
+        ..removeWhere((c) => c.id == current.id)
+        ..sort((a, b) {
+          final pa = (a.pingMs != null && a.pingMs! > 0) ? a.pingMs! : 99999;
+          final pb = (b.pingMs != null && b.pingMs! > 0) ? b.pingMs! : 99999;
+          return pa.compareTo(pb);
+        });
+      if (siblings.isNotEmpty) {
+        _appendLog('Keep-Alive: failing over to ${siblings.first.name}');
+        await connect(siblings.first);
+      }
+    } finally {
+      _isAutoReconnecting = false;
+    }
   }
 
   Future<void> _refreshExternalIp() async {
@@ -724,9 +775,17 @@ class AppController extends ChangeNotifier {
         notifyListeners();
       }
     });
+
+    // Save current lifetime snapshot WITHOUT mutating _lifetimeUploadBase!
     _persistTrafficTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      unawaited(_persistTrafficTotals());
+      unawaited(
+        _storage.saveLifetimeTraffic(
+          upload: _lifetimeUploadBase + _traffic.sessionUpload,
+          download: _lifetimeDownloadBase + _traffic.sessionDownload,
+        ),
+      );
     });
+
     _lanStatsTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
       if (!isConnected || !_settings.enableLanShare) return;
       final localIp = _lanShareStats.localIp.isNotEmpty
@@ -740,6 +799,34 @@ class AppController extends ChangeNotifier {
       _lanShareStats = stats;
       notifyListeners();
     });
+
+    // Keep-Alive Watchdog: keeps tunnel warm & auto-recovers silent drops
+    _keepAliveTimer = Timer.periodic(const Duration(seconds: 25), (_) async {
+      if (!isConnected || _isAutoReconnecting) return;
+      final ms = await PingService.clashApiUrlTest(
+        clashApiPort: _settings.clashApiPort,
+        testUrl: _settings.connectionTestUrl,
+        timeoutMs: 4500,
+      );
+      if (ms > 0) {
+        _consecutiveHealthFailures = 0;
+        _activeServerPing = ms;
+        final cfg = selectedConfig;
+        if (cfg != null) {
+          _updateConfigPingInMemory(cfg.subscriptionId, cfg.id, ms);
+        }
+        notifyListeners();
+      } else {
+        _consecutiveHealthFailures++;
+        _appendLog(
+          'Keep-Alive probe missed ($_consecutiveHealthFailures/2)',
+        );
+        if (_consecutiveHealthFailures >= 2) {
+          _consecutiveHealthFailures = 0;
+          await _handleKeepAliveReconnect();
+        }
+      }
+    });
   }
 
   void _stopTimers() {
@@ -749,15 +836,8 @@ class AppController extends ChangeNotifier {
     _persistTrafficTimer = null;
     _lanStatsTimer?.cancel();
     _lanStatsTimer = null;
-  }
-
-  Future<void> _persistTrafficTotals() async {
-    _lifetimeUploadBase = _traffic.totalUpload;
-    _lifetimeDownloadBase = _traffic.totalDownload;
-    await _storage.saveLifetimeTraffic(
-      upload: _lifetimeUploadBase,
-      download: _lifetimeDownloadBase,
-    );
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = null;
   }
 
   // -------------------- SELF-UPGRADE CHECKER --------------------

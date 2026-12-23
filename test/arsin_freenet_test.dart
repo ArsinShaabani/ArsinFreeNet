@@ -126,7 +126,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
 
       final dnsServers = (map['dns'] as Map)['servers'] as List<dynamic>;
       expect((dnsServers[0] as Map)['type'], 'tcp');
-      expect((dnsServers[1] as Map)['type'], 'udp');
+      expect((dnsServers[1] as Map)['type'], 'local');
       expect((dnsServers[2] as Map)['type'], 'fakeip');
 
       final inbounds = map['inbounds'] as List<dynamic>;
@@ -144,7 +144,18 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       final outbounds = map['outbounds'] as List<dynamic>;
       final proxy = outbounds.first as Map<String, dynamic>;
       expect(proxy['type'], 'vless');
+      expect(proxy['tcp_keep_alive'], '30s');
       expect((proxy['tls'] as Map)['fragment'], isTrue);
+
+      // Verify batch URL-test ping config builder
+      final batch = SingBoxConfigBuilder.buildBatchPingConfig(
+        configs: [cfg],
+        settings: settings,
+        testApiPort: 19199,
+      );
+      expect(batch.configIdToTag[cfg.id], 'p_0');
+      expect(batch.configJson, contains('127.0.0.1:19199'));
+      expect(const AppSettings().maxConfigsPerSub, 100);
     });
 
     test('places WireGuard into sing-box 1.14 endpoints block', () {

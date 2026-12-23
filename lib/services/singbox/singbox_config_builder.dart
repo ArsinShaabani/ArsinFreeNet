@@ -2,10 +2,10 @@ import 'dart:convert';
 import '../../models/app_settings.dart';
 import '../../models/vpn_config.dart';
 
-/// Builds a valid sing-box 1.12–1.14+ JSON configuration for any supported VpnConfig
-/// with live Iran GeoSite/GeoIP rule-sets, Microsoft bypass, Ads/Malware block,
-/// FakeDNS, LAN VPN sharing inbound (`lan-share-in`), Direct port, TLS Fragment,
-/// and Clash API telemetry.
+/// Builds valid sing-box 1.12–1.14+ JSON configurations for:
+/// 1) Active VPN tunnels (with Iran GeoLocation rule-sets, Microsoft bypass,
+///    Ads/Malware block, FakeDNS, LAN VPN Share, Keep-Alive dialers, TLS Fragment)
+/// 2) Ephemeral batch URL-test cores for 100% real end-to-end proxy ping!
 class SingBoxConfigBuilder {
   SingBoxConfigBuilder._();
 
@@ -31,6 +31,67 @@ class SingBoxConfigBuilder {
       enableTunInbound: enableTunInbound,
     );
     return const JsonEncoder.withIndent('  ').convert(map);
+  }
+
+  /// Builds a lightweight sing-box 1.14 JSON config containing all candidate
+  /// configs as tagged outbounds (`p_0`, `p_1`, ...) for real Clash API `/proxies/<tag>/delay` testing.
+  static ({String configJson, Map<String, String> configIdToTag})
+      buildBatchPingConfig({
+    required List<VpnConfig> configs,
+    required AppSettings settings,
+    required int testApiPort,
+  }) {
+    final outbounds = <Map<String, dynamic>>[];
+    final endpoints = <Map<String, dynamic>>[];
+    final idToTag = <String, String>{};
+
+    for (var i = 0; i < configs.length; i++) {
+      final cfg = configs[i];
+      if (cfg.protocol == VpnProtocol.unknown || cfg.server.isEmpty) continue;
+      final tag = 'p_$i';
+      try {
+        if (cfg.protocol == VpnProtocol.wireguard) {
+          endpoints.add(buildWireGuardEndpoint(cfg, tag: tag));
+        } else {
+          outbounds.add(buildOutbound(cfg, settings, tag: tag));
+        }
+        idToTag[cfg.id] = tag;
+      } catch (_) {
+        // Skip malformed configs cleanly so the batch never fails
+      }
+    }
+    outbounds.add({'type': 'direct', 'tag': 'direct'});
+
+    final map = <String, dynamic>{
+      'log': {'level': 'error', 'timestamp': false},
+      'dns': {
+        'servers': [
+          parseDnsServer(tag: 'direct-dns', raw: settings.directDns),
+        ],
+        'final': 'direct-dns',
+        'strategy': 'prefer_ipv4',
+      },
+      'inbounds': const [],
+      'outbounds': outbounds,
+      if (endpoints.isNotEmpty) 'endpoints': endpoints,
+      'route': {
+        'final': 'direct',
+        'default_domain_resolver': {
+          'server': 'direct-dns',
+          'strategy': 'prefer_ipv4',
+        },
+      },
+      'experimental': {
+        'clash_api': {
+          'external_controller': '127.0.0.1:$testApiPort',
+        },
+      },
+    };
+
+    return (
+      configJson: jsonEncode(map),
+      configIdToTag: idToTag,
+    );
   }
 
   static Map<String, dynamic> buildConfigMap({
@@ -386,7 +447,10 @@ class SingBoxConfigBuilder {
     };
   }
 
-  static Map<String, dynamic> buildWireGuardEndpoint(VpnConfig config) {
+  static Map<String, dynamic> buildWireGuardEndpoint(
+    VpnConfig config, {
+    String tag = 'proxy',
+  }) {
     final p = config.params;
     final addr = (p['address'] ?? '172.16.0.2/32')
         .toString()
@@ -396,7 +460,7 @@ class SingBoxConfigBuilder {
         .toList();
     return {
       'type': 'wireguard',
-      'tag': 'proxy',
+      'tag': tag,
       'address': addr.isEmpty ? ['172.16.0.2/32'] : addr,
       'private_key': p['privateKey'] ?? '',
       'mtu': (p['mtu'] as int?) ?? 1280,
@@ -406,6 +470,7 @@ class SingBoxConfigBuilder {
           'port': config.port,
           'public_key': p['publicKey'] ?? '',
           'allowed_ips': ['0.0.0.0/0', '::/0'],
+          'persistent_keepalive_interval': 25,
         },
       ],
     };
@@ -413,18 +478,25 @@ class SingBoxConfigBuilder {
 
   static Map<String, dynamic> buildOutbound(
     VpnConfig config,
-    AppSettings settings,
-  ) {
+    AppSettings settings, {
+    String tag = 'proxy',
+  }) {
     final p = config.params;
+    final baseDialer = <String, dynamic>{
+      'connect_timeout': '10s',
+      'tcp_keep_alive': '30s',
+      'tcp_keep_alive_interval': '15s',
+    };
 
     switch (config.protocol) {
       case VpnProtocol.vless:
         final out = <String, dynamic>{
           'type': 'vless',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
           'uuid': p['uuid'] ?? '',
+          ...baseDialer,
         };
         final flow = (p['flow'] ?? '').toString();
         if (flow.isNotEmpty) out['flow'] = flow;
@@ -435,7 +507,7 @@ class SingBoxConfigBuilder {
       case VpnProtocol.vmess:
         final out = <String, dynamic>{
           'type': 'vmess',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
           'uuid': p['uuid'] ?? '',
@@ -443,6 +515,7 @@ class SingBoxConfigBuilder {
               ? 'auto'
               : p['cipher'],
           'alter_id': (p['alterId'] as int?) ?? 0,
+          ...baseDialer,
         };
         _attachTransport(out, config.transport, p);
         _attachTls(out, config.security, p, config.server, settings);
@@ -451,10 +524,11 @@ class SingBoxConfigBuilder {
       case VpnProtocol.trojan:
         final out = <String, dynamic>{
           'type': 'trojan',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
           'password': p['password'] ?? '',
+          ...baseDialer,
         };
         _attachTransport(out, config.transport, p);
         _attachTls(
@@ -469,17 +543,18 @@ class SingBoxConfigBuilder {
       case VpnProtocol.shadowsocks:
         return {
           'type': 'shadowsocks',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
           'method': p['method'] ?? 'aes-256-gcm',
           'password': p['password'] ?? '',
+          ...baseDialer,
         };
 
       case VpnProtocol.hysteria2:
         final out = <String, dynamic>{
           'type': 'hysteria2',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
           'password': p['password'] ?? '',
@@ -505,7 +580,7 @@ class SingBoxConfigBuilder {
       case VpnProtocol.hysteria:
         return {
           'type': 'hysteria',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
           'auth_str': p['auth'] ?? '',
@@ -524,13 +599,14 @@ class SingBoxConfigBuilder {
       case VpnProtocol.tuic:
         return {
           'type': 'tuic',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
           'uuid': p['uuid'] ?? '',
           'password': p['password'] ?? '',
           'congestion_control': p['congestionControl'] ?? 'bbr',
           'udp_relay_mode': p['udpRelayMode'] ?? 'native',
+          'heartbeat': '10s',
           'tls': {
             'enabled': true,
             'server_name': (p['sni'] ?? config.server).toString().isEmpty
@@ -542,14 +618,15 @@ class SingBoxConfigBuilder {
         };
 
       case VpnProtocol.wireguard:
-        return buildWireGuardEndpoint(config);
+        return buildWireGuardEndpoint(config, tag: tag);
 
       case VpnProtocol.socks:
         return {
           'type': 'socks',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
+          ...baseDialer,
           if ((p['username'] ?? '').toString().isNotEmpty)
             'username': p['username'],
           if ((p['password'] ?? '').toString().isNotEmpty)
@@ -559,9 +636,10 @@ class SingBoxConfigBuilder {
       case VpnProtocol.http:
         return {
           'type': 'http',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
+          ...baseDialer,
           if ((p['username'] ?? '').toString().isNotEmpty)
             'username': p['username'],
           if ((p['password'] ?? '').toString().isNotEmpty)
@@ -572,10 +650,11 @@ class SingBoxConfigBuilder {
       case VpnProtocol.ssh:
         return {
           'type': 'ssh',
-          'tag': 'proxy',
+          'tag': tag,
           'server': config.server,
           'server_port': config.port,
           'user': p['user'] ?? 'root',
+          ...baseDialer,
           if ((p['password'] ?? '').toString().isNotEmpty)
             'password': p['password'],
         };

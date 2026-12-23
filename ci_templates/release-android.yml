@@ -1,0 +1,98 @@
+name: Release Android (Phone & Android TV)
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'android-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+env:
+  SING_BOX_VERSION: '1.14.10'
+
+jobs:
+  build_and_release_android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Analyze & Test
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Ensure Official Gradle Wrapper
+        run: |
+          if [ ! -f android/gradlew ]; then
+            flutter create --platforms=android --org ir.arsinfreenet --project-name arsin_freenet /tmp/android_scaffold
+            cp /tmp/android_scaffold/android/gradlew /tmp/android_scaffold/android/gradlew.bat android/
+            cp /tmp/android_scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/
+            chmod +x android/gradlew
+          fi
+
+      - name: Prepare Android Native Cores (sing-box + hev-socks5-tunnel)
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a /tmp/sb
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-android-arm64.tar.gz" -o /tmp/sb/arm64.tar.gz
+          tar -xzf /tmp/sb/arm64.tar.gz -C /tmp/sb
+          cp "/tmp/sb/sing-box-${SING_BOX_VERSION}-android-arm64/sing-box" android/app/src/main/jniLibs/arm64-v8a/libsingbox.so
+
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-android-arm.tar.gz" -o /tmp/sb/arm.tar.gz
+          tar -xzf /tmp/sb/arm.tar.gz -C /tmp/sb
+          cp "/tmp/sb/sing-box-${SING_BOX_VERSION}-android-arm/sing-box" android/app/src/main/jniLibs/armeabi-v7a/libsingbox.so
+
+          NDK_DIR=$(ls -d "$ANDROID_SDK_ROOT/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$NDK_DIR" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264"
+            NDK_DIR="$ANDROID_SDK_ROOT/ndk/26.3.11579264"
+          fi
+          mkdir -p /tmp/hev/jni
+          git clone --depth 1 --recursive https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev/jni
+          cd /tmp/hev
+          "$NDK_DIR/ndk-build" \
+            NDK_PROJECT_PATH=/tmp/hev \
+            APP_BUILD_SCRIPT=/tmp/hev/jni/Android.mk \
+            "APP_ABI=arm64-v8a armeabi-v7a" \
+            APP_PLATFORM=android-21 \
+            "APP_CFLAGS=-O3 -DPKGNAME=ir/arsinfreenet/vpn -DCLSNAME=TProxyService" \
+            -j$(nproc)
+          cp /tmp/hev/libs/arm64-v8a/libhev-socks5-tunnel.so "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/"
+          cp /tmp/hev/libs/armeabi-v7a/libhev-socks5-tunnel.so "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/armeabi-v7a/"
+
+      - name: Build Android Phone & TV APKs
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          BUILD_NAME="${TAG_NAME#android-}"
+          BUILD_NAME="${BUILD_NAME#v}"
+          flutter build apk --release --build-name="$BUILD_NAME" --target-platform android-arm64,android-arm
+          flutter build apk --release --build-name="$BUILD_NAME" --split-per-abi --target-platform android-arm64,android-arm
+          mkdir -p release_assets
+          cp build/app/outputs/flutter-apk/app-release.apk release_assets/ArsinFreeNet-android-phone-tv-universal.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk release_assets/ArsinFreeNet-android-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk release_assets/ArsinFreeNet-android-tv-armeabi-v7a.apk
+
+      - name: Publish Android Assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          NOTES="ArsinFreeNet $TAG_NAME Android Phone & Android TV release (sing-box $SING_BOX_VERSION + hev-socks5-tunnel)."
+          gh release create "$TAG_NAME" release_assets/* --title "ArsinFreeNet $TAG_NAME" --notes "$NOTES" || gh release upload "$TAG_NAME" release_assets/* --clobber

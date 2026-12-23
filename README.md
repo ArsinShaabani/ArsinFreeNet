@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/images/brand_banner.png" alt="ArsinFreeNet Brand Banner" width="100%" />
+</p>
+
 # 🛡️ ArsinFreeNet
 
 **نرم‌افزار رایگان، متن‌باز و دو‌زبانه (فارسی / انگلیسی) برای اتصال آزاد به اینترنت — برای ویندوز، گوشی اندروید و تلویزیون اندروید (Android TV)**

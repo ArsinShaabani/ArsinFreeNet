@@ -2,8 +2,8 @@ class AppConstants {
   AppConstants._();
 
   static const String appName = 'ArsinFreeNet';
-  static const String appVersion = '1.0.0';
-  static const int appBuildNumber = 1;
+  static const String appVersion = '1.1.0';
+  static const int appBuildNumber = 2;
 
   // Project GitHub repository for self-upgrade & community links
   static const String githubOwner = 'ArsinShaabani';
@@ -31,13 +31,15 @@ class AppConstants {
   static const String singBoxWindowsDownloadUrl =
       'https://github.com/SagerNet/sing-box/releases/download/v$singBoxVersion/sing-box-$singBoxVersion-windows-amd64.zip';
 
-  // Network & safety limits (keeps low-RAM Android TV boxes smooth)
-  static const int defaultMaxDownloadBytes = 2 * 1024 * 1024; // 2 MB cap per sub
-  static const int defaultMaxConfigsPerSub = 500;
+  // Network & safety limits (100 configs default for fast real URL-test ping & low RAM)
+  static const int defaultMaxDownloadBytes = 1536 * 1024; // 1.5 MB stream cap
+  static const int defaultMaxConfigsPerSub = 100;
   static const int defaultMixedPort = 12334;
   static const int defaultClashApiPort = 19090;
+  static const int defaultPingTestApiPort = 19199;
   static const String defaultTestUrl = 'https://www.gstatic.com/generate_204';
-  static const String defaultRemoteDns = 'https://1.1.1.1/dns-query';
-  static const String defaultDirectDns = '1.1.1.1';
+  static const String defaultRemoteDns = 'tcp://8.8.8.8';
+  // 'local' uses ISP system DNS directly (never blocked on Iranian mobile/Wi-Fi ISPs!)
+  static const String defaultDirectDns = 'local';
   static const String channelName = 'ir.arsinfreenet.vpn/core';
 }

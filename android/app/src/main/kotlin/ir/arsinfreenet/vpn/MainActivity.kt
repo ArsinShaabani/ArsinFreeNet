@@ -14,7 +14,11 @@ import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
+import java.net.InetSocketAddress
+import java.net.Socket
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -24,6 +28,7 @@ class MainActivity : FlutterActivity() {
 
     private var pendingStartArgs: Map<String, Any?>? = null
     private var pendingStartResult: MethodChannel.Result? = null
+    private var pingTestProcess: Process? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -45,6 +50,29 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         result.success(launchApkInstaller(path))
+                    }
+                    "startTestCore" -> {
+                        val configJson = call.argument<String>("configJson") ?: ""
+                        val apiPort = call.argument<Int>("apiPort") ?: 19199
+                        Thread {
+                            val ok = startPingTestCore(configJson, apiPort)
+                            runOnUiThread { result.success(ok) }
+                        }.start()
+                    }
+                    "stopTestCore" -> {
+                        stopPingTestCore()
+                        result.success(true)
+                    }
+                    "getNativeLogs" -> {
+                        result.success(ArsinVpnService.drainLogs())
+                    }
+                    "getServiceStatus" -> {
+                        result.success(
+                            mapOf(
+                                "running" to ArsinVpnService.isServiceRunning.get(),
+                                "lastError" to ArsinVpnService.lastError
+                            )
+                        )
                     }
                     "startVpn" -> {
                         @Suppress("UNCHECKED_CAST")
@@ -79,13 +107,68 @@ class MainActivity : FlutterActivity() {
                                 "txBytes" to (stats.getOrNull(1) ?: 0L),
                                 "rxPackets" to (stats.getOrNull(2) ?: 0L),
                                 "rxBytes" to (stats.getOrNull(3) ?: 0L),
-                                "running" to ArsinVpnService.isServiceRunning.get()
+                                "running" to ArsinVpnService.isServiceRunning.get(),
+                                "lastError" to ArsinVpnService.lastError
                             )
                         )
                     }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun startPingTestCore(configJson: String, apiPort: Int): Boolean {
+        stopPingTestCore()
+        return try {
+            val singBoxBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
+            if (!singBoxBin.exists()) return false
+            val testDir = File(cacheDir, "singbox_ping").apply { mkdirs() }
+            val cfgFile = File(testDir, "ping_config.json").apply { writeText(configJson) }
+
+            val pb = ProcessBuilder(singBoxBin.absolutePath, "run", "-c", cfgFile.absolutePath)
+                .directory(testDir)
+                .redirectErrorStream(true)
+            pb.environment()["GOMEMLIMIT"] = "64MiB"
+            val proc = pb.start()
+            pingTestProcess = proc
+
+            // Drain test core output so it never blocks
+            Thread {
+                try {
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                        while (reader.readLine() != null) {}
+                    }
+                } catch (_: Throwable) {}
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+            // Wait up to 3.5s for Clash API port to listen
+            val deadline = System.currentTimeMillis() + 3500
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    Socket().use { s ->
+                        s.connect(InetSocketAddress("127.0.0.1", apiPort), 200)
+                    }
+                    return true
+                } catch (_: Throwable) {
+                    Thread.sleep(100)
+                }
+            }
+            stopPingTestCore()
+            false
+        } catch (_: Throwable) {
+            stopPingTestCore()
+            false
+        }
+    }
+
+    private fun stopPingTestCore() {
+        try {
+            pingTestProcess?.destroy()
+        } catch (_: Throwable) {}
+        pingTestProcess = null
     }
 
     private fun launchApkInstaller(apkPath: String): String {
@@ -148,6 +231,9 @@ class MainActivity : FlutterActivity() {
             putExtra(ArsinVpnService.EXTRA_IPV6, args["ipv6"] as? Boolean ?: false)
             putExtra(ArsinVpnService.EXTRA_SERVER_NAME, args["serverName"] as? String ?: "ArsinFreeNet")
             putExtra(ArsinVpnService.EXTRA_PROXY_ONLY, args["proxyOnly"] as? Boolean ?: false)
+            putExtra(ArsinVpnService.EXTRA_PROXY_USER, args["proxyUser"] as? String ?: "")
+            putExtra(ArsinVpnService.EXTRA_PROXY_PASS, args["proxyPass"] as? String ?: "")
+            putExtra(ArsinVpnService.EXTRA_MEMORY_LIMIT, args["memoryLimit"] as? Boolean ?: false)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
@@ -161,5 +247,10 @@ class MainActivity : FlutterActivity() {
         val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         return isTvMode || hasLeanback
+    }
+
+    override fun onDestroy() {
+        stopPingTestCore()
+        super.onDestroy()
     }
 }

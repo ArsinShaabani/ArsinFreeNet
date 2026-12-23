@@ -2,13 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import '../../core/constants/app_constants.dart';
+import '../../models/app_settings.dart';
 import '../../models/vpn_config.dart';
+import '../singbox/singbox_config_builder.dart';
+import '../vpn/vpn_engine.dart';
 
 class PingService {
   PingService._();
 
-  /// Performs a fast TCP handshake latency measurement to server:port.
-  /// Returns latency in milliseconds, or -1 if unreachable/timed out.
+  /// Fallback TCP handshake check (only used when sing-box core binary is unavailable).
   static Future<int> tcpPing(
     String host,
     int port, {
@@ -34,11 +37,12 @@ class PingService {
     }
   }
 
-  /// Measures real end-to-end URL delay through the active sing-box Clash API.
+  /// Measures REAL end-to-end HTTP 204 latency through a sing-box Clash API outbound.
+  /// Returns delay in ms, or -1 if the proxy cannot reach the real internet.
   static Future<int> clashApiUrlTest({
     required int clashApiPort,
     required String testUrl,
-    int timeoutMs = 5000,
+    int timeoutMs = 4500,
     String proxyTag = 'proxy',
   }) async {
     try {
@@ -60,9 +64,82 @@ class PingService {
     }
   }
 
-  /// Tests a list of configs concurrently with bounded worker pool and emits
-  /// progress callbacks so UI stays 60fps smooth on mobile & Android TV.
-  static Future<Map<String, int>> pingAll(
+  /// Runs 100% REAL end-to-end URL-test pings across a batch of configs using
+  /// an ephemeral sing-box core (tests actual VLESS/VMess/Trojan/Reality/HY2 handshake
+  /// + HTTP 204 internet connectivity — dead Cloudflare IPs & bad UUIDs return -1!).
+  static Future<Map<String, int>> pingAllReal({
+    required List<VpnConfig> configs,
+    required AppSettings settings,
+    required VpnEngine engine,
+    int testApiPort = AppConstants.defaultPingTestApiPort,
+    void Function(String configId, int pingMs, int completed, int total)?
+        onResult,
+    bool Function()? isCancelled,
+  }) async {
+    final results = <String, int>{};
+    if (configs.isEmpty) return results;
+
+    final batch = SingBoxConfigBuilder.buildBatchPingConfig(
+      configs: configs,
+      settings: settings,
+      testApiPort: testApiPort,
+    );
+
+    final started = await engine.startPingTestCore(
+      configJson: batch.configJson,
+      apiPort: testApiPort,
+    );
+
+    if (!started) {
+      // Fallback only if core binary is not present (e.g. unit test environment)
+      return pingAllTcpFallback(
+        configs,
+        timeoutMs: settings.pingTimeoutMs,
+        concurrency: settings.pingConcurrency,
+        onResult: onResult,
+        isCancelled: isCancelled,
+      );
+    }
+
+    try {
+      final total = configs.length;
+      var nextIndex = 0;
+      var completed = 0;
+      final workerCount = settings.pingConcurrency.clamp(1, 14);
+
+      Future<void> worker() async {
+        while (true) {
+          if (isCancelled != null && isCancelled()) return;
+          final current = nextIndex;
+          if (current >= total) return;
+          nextIndex++;
+
+          final cfg = configs[current];
+          final tag = batch.configIdToTag[cfg.id];
+          int ms = -1;
+          if (tag != null) {
+            ms = await clashApiUrlTest(
+              clashApiPort: testApiPort,
+              testUrl: settings.connectionTestUrl,
+              timeoutMs: settings.pingTimeoutMs,
+              proxyTag: tag,
+            );
+          }
+          results[cfg.id] = ms;
+          completed++;
+          onResult?.call(cfg.id, ms, completed, total);
+        }
+      }
+
+      await Future.wait(List.generate(workerCount, (_) => worker()));
+      return results;
+    } finally {
+      await engine.stopPingTestCore();
+    }
+  }
+
+  /// Fallback TCP worker pool.
+  static Future<Map<String, int>> pingAllTcpFallback(
     List<VpnConfig> configs, {
     int timeoutMs = 3500,
     int concurrency = 12,
@@ -76,7 +153,7 @@ class PingService {
     var nextIndex = 0;
     var completed = 0;
     final total = configs.length;
-    final workerCount = concurrency.clamp(1, 24);
+    final workerCount = concurrency.clamp(1, 16);
 
     Future<void> worker() async {
       while (true) {

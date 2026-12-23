@@ -1,0 +1,69 @@
+name: Release Windows (x64 Desktop)
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'windows-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+env:
+  SING_BOX_VERSION: '1.14.10'
+
+jobs:
+  build_and_release_windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Analyze, Test & Build Windows x64 Portable Release
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          $buildName = ($env:TAG_NAME -replace '^windows-', '' -replace '^v', '')
+          Copy-Item -Path "windows/runner/resources/app_icon.ico" -Destination "$env:TEMP/arsin_app_icon.ico" -Force
+          if (-not (Test-Path "windows/CMakeLists.txt")) {
+            flutter create --platforms=windows --project-name=arsin_freenet "$env:TEMP/win_scaffold"
+            Copy-Item -Path "$env:TEMP/win_scaffold/windows/*" -Destination "windows/" -Recurse -Force
+          }
+          Copy-Item -Path "$env:TEMP/arsin_app_icon.ico" -Destination "windows/runner/resources/app_icon.ico" -Force
+          (Get-Content "windows/runner/main.cpp") -replace 'arsin_freenet', 'ArsinFreeNet' | Set-Content "windows/runner/main.cpp"
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+          flutter build windows --release --build-name="$buildName"
+
+          $ver = $env:SING_BOX_VERSION
+          $zipPath = "$env:TEMP/sing-box-win.zip"
+          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v$ver/sing-box-$ver-windows-amd64.zip" -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath "$env:TEMP/sing-box-win" -Force
+          $coreDest = "build/windows/x64/runner/Release/data/core"
+          New-Item -ItemType Directory -Force -Path $coreDest | Out-Null
+          Copy-Item -Path "$env:TEMP/sing-box-win/sing-box-$ver-windows-amd64/sing-box.exe" -Destination "$coreDest/sing-box.exe" -Force
+          New-Item -ItemType Directory -Force -Path "release_assets" | Out-Null
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "release_assets/ArsinFreeNet-windows-x64.zip" -Force
+
+      - name: Publish Windows Asset to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          $notes = "ArsinFreeNet $($env:TAG_NAME) Windows x64 release (bundled sing-box $($env:SING_BOX_VERSION))."
+          gh release create $env:TAG_NAME release_assets/* --title "ArsinFreeNet $($env:TAG_NAME)" --notes $notes
+          if ($LASTEXITCODE -ne 0) {
+            gh release upload $env:TAG_NAME release_assets/* --clobber
+          }

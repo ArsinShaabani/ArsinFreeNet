@@ -55,17 +55,32 @@ class HomePage extends StatelessWidget {
             title: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(7),
+                  width: 34,
+                  height: 34,
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [AppTheme.primaryIndigo, AppTheme.connectedEmerald],
-                    ),
                     borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppTheme.persianGold.withValues(alpha: 0.45),
+                      width: 1.1,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppTheme.connectedEmerald.withValues(alpha: 0.25),
+                        blurRadius: 10,
+                      ),
+                    ],
                   ),
-                  child: const Icon(
-                    Icons.shield_rounded,
-                    color: Colors.white,
-                    size: 20,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: Image.asset(
+                      'assets/images/app_icon.png',
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Icon(
+                        Icons.shield_rounded,
+                        color: AppTheme.connectedEmerald,
+                        size: 20,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -285,51 +300,133 @@ class HomePage extends StatelessWidget {
 
   Widget _buildConnectionHero(BuildContext context, dynamic s, bool isFa) {
     final isConnected = controller.isConnected;
-    return Card(
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent =
+        isConnected ? AppTheme.connectedEmerald : AppTheme.primaryIndigo;
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? [
+                  accent.withValues(alpha: isConnected ? 0.22 : 0.14),
+                  AppTheme.darkCard,
+                  const Color(0xFF0A1020),
+                ]
+              : [
+                  accent.withValues(alpha: 0.12),
+                  Colors.white,
+                  Colors.white,
+                ],
+        ),
+        border: Border.all(
+          color: accent.withValues(alpha: isConnected ? 0.45 : 0.18),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: isConnected ? 0.18 : 0.08),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 18),
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 18),
         child: Column(
           children: [
+            // Status Pill
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: accent.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isConnected
+                          ? AppTheme.connectedEmerald
+                          : (controller.isConnecting
+                              ? AppTheme.warningAmber
+                              : Colors.grey),
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    _statusLabel(controller),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: isConnected ? AppTheme.connectedEmerald : null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             ConnectButton(
               state: controller.connectionState,
               size: controller.isTvMode ? 182 : 162,
               reduceAnimations: controller.settings.reduceAnimations,
               onPressed: controller.toggleConnection,
             ),
-            const SizedBox(height: 12),
-            Text(
-              _statusLabel(controller),
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: isConnected ? AppTheme.connectedEmerald : null,
-                  ),
-            ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 14),
             Text(
               isConnected
-                  ? '${s.sessionDuration}: ${Formatters.formatDuration(controller.sessionDuration, persian: isFa)}'
+                  ? Formatters.formatDuration(
+                      controller.sessionDuration,
+                      persian: isFa,
+                    )
                   : s.tapToConnect,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).textTheme.bodySmall?.color,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: isConnected ? 1.5 : 0.2,
+                    color: isConnected
+                        ? AppTheme.connectedEmerald
+                        : Theme.of(context).textTheme.bodySmall?.color,
                   ),
             ),
             if (isConnected && controller.externalIp != null) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                 decoration: BoxDecoration(
                   color: AppTheme.connectedEmerald.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  'IP: ${controller.externalIp}${controller.externalCountry != null && controller.externalCountry!.isNotEmpty ? ' (${controller.externalCountry})' : ''}',
-                  textDirection: TextDirection.ltr,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.connectedEmerald,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppTheme.connectedEmerald.withValues(alpha: 0.3),
                   ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.public_rounded,
+                      size: 14,
+                      color: AppTheme.connectedEmerald,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '${controller.externalIp}${controller.externalCountry != null && controller.externalCountry!.isNotEmpty ? ' • ${controller.externalCountry}' : ''}',
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.connectedEmerald,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -734,7 +831,7 @@ class HomePage extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             const Divider(height: 1),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
@@ -749,11 +846,11 @@ class HomePage extends StatelessWidget {
                     compact: true,
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: _StatTile(
                     icon: Icons.upload_rounded,
-                    color: AppTheme.warningAmber,
+                    color: AppTheme.persianGold,
                     label: s.totalUpload,
                     value: Formatters.formatBytes(
                       traffic.totalUpload,
@@ -761,6 +858,12 @@ class HomePage extends StatelessWidget {
                     ),
                     compact: true,
                   ),
+                ),
+                IconButton(
+                  tooltip: isFa ? 'ریست آمار مصرف' : 'Reset Traffic Stats',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                  onPressed: controller.resetTrafficStats,
                 ),
               ],
             ),

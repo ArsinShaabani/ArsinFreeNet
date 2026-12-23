@@ -10,7 +10,12 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ArsinVpnService : VpnService() {
@@ -24,16 +29,40 @@ class ArsinVpnService : VpnService() {
         const val EXTRA_IPV6 = "ipv6"
         const val EXTRA_SERVER_NAME = "server_name"
         const val EXTRA_PROXY_ONLY = "proxy_only"
+        const val EXTRA_PROXY_USER = "proxy_user"
+        const val EXTRA_PROXY_PASS = "proxy_pass"
+        const val EXTRA_MEMORY_LIMIT = "memory_limit"
 
         private const val TAG = "ArsinVpnService"
         private const val CHANNEL_ID = "arsin_freenet_vpn_channel"
         private const val NOTIFICATION_ID = 1001
 
         val isServiceRunning = AtomicBoolean(false)
+        @Volatile
+        var lastError: String? = null
+
+        private val logBuffer = ConcurrentLinkedDeque<String>()
+
+        fun pushLog(line: String) {
+            logBuffer.addLast(line)
+            while (logBuffer.size > 250) {
+                logBuffer.pollFirst()
+            }
+        }
+
+        fun drainLogs(): List<String> {
+            val out = ArrayList<String>()
+            while (true) {
+                val item = logBuffer.pollFirst() ?: break
+                out.add(item)
+            }
+            return out
+        }
     }
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private var singBoxProcess: Process? = null
+    private var logReaderThread: Thread? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -45,13 +74,31 @@ class ArsinVpnService : VpnService() {
             ACTION_START -> {
                 val configJson = intent.getStringExtra(EXTRA_CONFIG_JSON) ?: return START_NOT_STICKY
                 val mixedPort = intent.getIntExtra(EXTRA_MIXED_PORT, 12334)
-                val tunMtu = intent.getIntExtra(EXTRA_TUN_MTU, 8500)
+                val tunMtu = intent.getIntExtra(EXTRA_TUN_MTU, 8500).coerceIn(1280, 9000)
                 val ipv6 = intent.getBooleanExtra(EXTRA_IPV6, false)
                 val serverName = intent.getStringExtra(EXTRA_SERVER_NAME) ?: "ArsinFreeNet"
                 val proxyOnly = intent.getBooleanExtra(EXTRA_PROXY_ONLY, false)
+                val proxyUser = intent.getStringExtra(EXTRA_PROXY_USER) ?: ""
+                val proxyPass = intent.getStringExtra(EXTRA_PROXY_PASS) ?: ""
+                val memoryLimit = intent.getBooleanExtra(EXTRA_MEMORY_LIMIT, false)
 
                 startForegroundWithNotification(serverName)
-                startVpnInternal(configJson, mixedPort, tunMtu, ipv6, proxyOnly)
+                Thread {
+                    startVpnInternal(
+                        configJson = configJson,
+                        mixedPort = mixedPort,
+                        tunMtu = tunMtu,
+                        ipv6 = ipv6,
+                        proxyOnly = proxyOnly,
+                        proxyUser = proxyUser,
+                        proxyPass = proxyPass,
+                        memoryLimit = memoryLimit
+                    )
+                }.apply {
+                    isDaemon = true
+                    name = "ArsinVpnStarter"
+                    start()
+                }
             }
         }
         return START_STICKY
@@ -62,9 +109,13 @@ class ArsinVpnService : VpnService() {
         mixedPort: Int,
         tunMtu: Int,
         ipv6: Boolean,
-        proxyOnly: Boolean
+        proxyOnly: Boolean,
+        proxyUser: String,
+        proxyPass: String,
+        memoryLimit: Boolean
     ) {
         stopVpnInternal()
+        lastError = null
 
         try {
             val workDir = File(filesDir, "singbox").apply { mkdirs() }
@@ -72,7 +123,9 @@ class ArsinVpnService : VpnService() {
 
             val singBoxBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
             if (!singBoxBin.exists()) {
-                Log.e(TAG, "libsingbox.so not found in ${applicationInfo.nativeLibraryDir}")
+                val msg = "libsingbox.so not found in ${applicationInfo.nativeLibraryDir}"
+                lastError = msg
+                pushLog("ERROR: $msg")
                 stopSelf()
                 return
             }
@@ -80,55 +133,108 @@ class ArsinVpnService : VpnService() {
             val pb = ProcessBuilder(singBoxBin.absolutePath, "run", "-c", configFile.absolutePath)
                 .directory(workDir)
                 .redirectErrorStream(true)
-            singBoxProcess = pb.start()
-            Log.i(TAG, "Started sing-box core process")
+            pb.environment()["GOMEMLIMIT"] = if (memoryLimit) "64MiB" else "128MiB"
+            pb.environment()["GOGC"] = "50"
+
+            val proc = pb.start()
+            singBoxProcess = proc
+
+            // CRITICAL: Always drain stdout/stderr so sing-box NEVER deadlocks on 64KB Android pipe buffer!
+            logReaderThread = Thread {
+                try {
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                        var line = reader.readLine()
+                        while (line != null) {
+                            pushLog("CORE: $line")
+                            Log.d(TAG, line)
+                            if (line.contains("FATAL", ignoreCase = true)) {
+                                lastError = line
+                            }
+                            line = reader.readLine()
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }.apply {
+                isDaemon = true
+                name = "SingBoxLogDrain"
+                start()
+            }
+
+            // Wait up to 4.5s for sing-box to actually bind 127.0.0.1:<mixedPort> before establishing TUN
+            val ready = waitForPortReady(mixedPort, proc, timeoutMs = 4500)
+            if (!ready) {
+                val msg = lastError ?: "sing-box core failed to bind port $mixedPort"
+                lastError = msg
+                pushLog("ERROR: $msg")
+                stopVpnInternal()
+                stopSelf()
+                return
+            }
+            pushLog("CORE ready on 127.0.0.1:$mixedPort")
 
             if (!proxyOnly) {
                 val builder = Builder()
                     .setSession("ArsinFreeNet")
                     .setMtu(tunMtu)
-                    .addAddress("172.19.0.1", 30)
+                    .addAddress("10.10.14.1", 30)
                     .addRoute("0.0.0.0", 0)
                     .addDnsServer("1.1.1.1")
                     .addDnsServer("8.8.8.8")
 
                 if (ipv6) {
-                    builder.addAddress("fdfe:dcba:9876::1", 126)
+                    builder.addAddress("fc00::1", 126)
                     builder.addRoute("::", 0)
+                    builder.addDnsServer("2606:4700:4700::1111")
                 }
 
-                // Prevent routing loop so libsingbox.so traffic bypasses TUN directly
+                // Bypass our own package so libsingbox.so traffic goes straight to physical network (prevents loop!)
                 try {
                     builder.addDisallowedApplication(packageName)
                 } catch (e: Exception) {
-                    Log.w(TAG, "addDisallowedApplication failed: ${e.message}")
+                    pushLog("WARN: addDisallowedApplication failed: ${e.message}")
                 }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     builder.setMetered(false)
                 }
 
-                vpnInterface = builder.establish()
-                val fd = vpnInterface?.fd ?: -1
-                if (fd < 0) {
-                    Log.e(TAG, "Failed to establish VPN TUN interface")
+                val pfd = builder.establish()
+                if (pfd == null || pfd.fd < 0) {
+                    lastError = "Failed to establish Android VpnService TUN interface"
+                    pushLog("ERROR: $lastError")
                     stopVpnInternal()
                     stopSelf()
                     return
                 }
+                vpnInterface = pfd
 
+                // Allow Android to dynamically follow Wi-Fi <-> Cellular handoffs
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                    try {
+                        setUnderlyingNetworks(null)
+                    } catch (_: Throwable) {}
+                }
+
+                val escapedUser = proxyUser.replace("'", "''")
+                val escapedPass = proxyPass.replace("'", "''")
                 val hevYaml = buildString {
                     appendLine("tunnel:")
                     appendLine("  mtu: $tunMtu")
-                    appendLine("  ipv4: 172.19.0.1")
+                    appendLine("  ipv4: 10.10.14.1")
                     if (ipv6) {
-                        appendLine("  ipv6: 'fdfe:dcba:9876::1'")
+                        appendLine("  ipv6: 'fc00::1'")
                     }
                     appendLine("socks5:")
                     appendLine("  port: $mixedPort")
                     appendLine("  address: 127.0.0.1")
                     appendLine("  udp: 'udp'")
+                    if (escapedUser.isNotEmpty() && escapedPass.isNotEmpty()) {
+                        appendLine("  username: '$escapedUser'")
+                        appendLine("  password: '$escapedPass'")
+                    }
                     appendLine("misc:")
+                    appendLine("  tcp-read-write-timeout: 300000")
+                    appendLine("  udp-read-write-timeout: 60000")
                     appendLine("  task-stack-size: 81920")
                     appendLine("  log-level: warn")
                 }
@@ -137,19 +243,59 @@ class ArsinVpnService : VpnService() {
                 }
 
                 if (TProxyService.isAvailable()) {
-                    val ok = TProxyService.start(hevConfigFile.absolutePath, fd)
-                    Log.i(TAG, "HevSocks5Tunnel started: $ok (fd=$fd)")
+                    val ok = TProxyService.start(hevConfigFile.absolutePath, pfd.fd)
+                    pushLog("HevSocks5Tunnel started=$ok (fd=${pfd.fd}, mtu=$tunMtu)")
+                    if (!ok) {
+                        lastError = "HevSocks5Tunnel failed to attach to TUN fd"
+                        stopVpnInternal()
+                        stopSelf()
+                        return
+                    }
                 } else {
-                    Log.w(TAG, "HevSocks5Tunnel JNI library not present; proxy mode active on 127.0.0.1:$mixedPort")
+                    lastError = "libhev-socks5-tunnel.so missing from APK"
+                    pushLog("ERROR: $lastError")
+                    stopVpnInternal()
+                    stopSelf()
+                    return
                 }
             }
 
             isServiceRunning.set(true)
+            pushLog("Android VPN tunnel ACTIVE")
         } catch (e: Exception) {
+            lastError = e.message ?: e.toString()
+            pushLog("ERROR: Failed to start VPN service: $lastError")
             Log.e(TAG, "Failed to start VPN service", e)
             stopVpnInternal()
             stopSelf()
         }
+    }
+
+    private fun waitForPortReady(port: Int, proc: Process, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val alive = try {
+                proc.exitValue()
+                false
+            } catch (_: IllegalThreadStateException) {
+                true
+            }
+            if (!alive) return false
+
+            try {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress("127.0.0.1", port), 200)
+                }
+                return true
+            } catch (_: Throwable) {
+                try {
+                    Thread.sleep(120)
+                } catch (_: InterruptedException) {
+                    return false
+                }
+            }
+        }
+        return false
     }
 
     private fun stopVpnInternal() {
@@ -169,6 +315,7 @@ class ArsinVpnService : VpnService() {
             singBoxProcess?.destroy()
         } catch (_: Throwable) {}
         singBoxProcess = null
+        logReaderThread = null
     }
 
     private fun startForegroundWithNotification(serverName: String) {

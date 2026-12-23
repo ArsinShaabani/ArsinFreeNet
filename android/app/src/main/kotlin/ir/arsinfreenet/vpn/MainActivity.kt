@@ -123,7 +123,10 @@ class MainActivity : FlutterActivity() {
             val singBoxBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
             if (!singBoxBin.exists()) return false
             val testDir = File(cacheDir, "singbox_ping").apply { mkdirs() }
-            val cfgFile = File(testDir, "ping_config.json").apply { writeText(configJson) }
+            val patched = configJson
+                .replace("\"type\": \"local\"", "\"type\": \"udp\", \"server\": \"8.8.8.8\"")
+                .replace("\"type\":\"local\"", "\"type\":\"udp\",\"server\":\"8.8.8.8\"")
+            val cfgFile = File(testDir, "ping_config.json").apply { writeText(patched) }
 
             val pb = ProcessBuilder(singBoxBin.absolutePath, "run", "-c", cfgFile.absolutePath)
                 .directory(testDir)

@@ -331,33 +331,16 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   _RuleToggleTile(
                     title: isFa
-                        ? 'سایت‌ها و IPهای ایران (GeoLocation)'
-                        : 'Iran Sites & GeoIP (GeoLocation)',
+                        ? 'سایت‌ها و بانک‌های ایران (بدون فیلترشکن)'
+                        : 'Iran Sites & Banking (Direct Bypass)',
                     actionLabel: isFa
                         ? 'مستقیم (بدون فیلترشکن)'
                         : 'Direct (No VPN)',
                     actionColor: AppTheme.connectedEmerald,
-                    badges: const ['GeoSite-IR', 'GeoIP-IR', '.ir'],
+                    badges: const ['.ir', 'بانک‌ها', 'آفلاین و فوری'],
                     value: cfg.bypassLocalRegion,
                     onChanged: (v) => controller.updateSettings(
                       cfg.copyWith(bypassLocalRegion: v),
-                    ),
-                  ),
-                  SwitchListTile(
-                    secondary: const Icon(Icons.cloud_download_outlined),
-                    title: Text(
-                      isFa
-                          ? 'قوانین آنلاین GeoIP / GeoSite'
-                          : 'Online GeoIP / GeoSite Rule-Sets',
-                    ),
-                    subtitle: Text(
-                      isFa
-                          ? 'تشخیص دقیق تمام بانک‌ها، سایت‌ها و آی‌پی‌های ایرانی'
-                          : 'Uses official sing-box binary rule-sets for full accuracy',
-                    ),
-                    value: cfg.enableGeoRuleSets,
-                    onChanged: (v) => controller.updateSettings(
-                      cfg.copyWith(enableGeoRuleSets: v),
                     ),
                   ),
                   SwitchListTile(
@@ -978,7 +961,7 @@ class _SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: ExpansionTile(
-        initiallyExpanded: true,
+        initiallyExpanded: false,
         shape: const Border(),
         leading: Icon(icon, color: AppTheme.primaryIndigo),
         title: Text(

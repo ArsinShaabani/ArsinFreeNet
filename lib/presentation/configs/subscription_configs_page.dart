@@ -24,6 +24,7 @@ class SubscriptionConfigsPage extends StatefulWidget {
 class _SubscriptionConfigsPageState extends State<SubscriptionConfigsPage> {
   final TextEditingController _searchCtrl = TextEditingController();
   VpnProtocol? _selectedProtocol;
+  bool _showSearch = false;
 
   @override
   void dispose() {
@@ -34,8 +35,8 @@ class _SubscriptionConfigsPageState extends State<SubscriptionConfigsPage> {
   Color _pingColor(int? ms) {
     if (ms == null) return Colors.grey;
     if (ms < 0) return AppTheme.dangerRose;
-    if (ms < 220) return AppTheme.connectedEmerald;
-    if (ms < 500) return AppTheme.warningAmber;
+    if (ms < 450) return AppTheme.connectedEmerald;
+    if (ms < 1200) return AppTheme.warningAmber;
     return AppTheme.dangerRose;
   }
 
@@ -118,6 +119,16 @@ class _SubscriptionConfigsPageState extends State<SubscriptionConfigsPage> {
             ),
             actions: [
               IconButton(
+                tooltip: isFa ? 'جستجو' : 'Search',
+                onPressed: () => setState(() {
+                  _showSearch = !_showSearch;
+                  if (!_showSearch) _searchCtrl.clear();
+                }),
+                icon: Icon(
+                  _showSearch ? Icons.search_off_rounded : Icons.search_rounded,
+                ),
+              ),
+              IconButton(
                 tooltip: s.updateSub,
                 onPressed: isSyncing
                     ? null
@@ -133,295 +144,426 @@ class _SubscriptionConfigsPageState extends State<SubscriptionConfigsPage> {
               const SizedBox(width: 6),
             ],
           ),
-          body: Column(
-            children: [
-              // Action Toolbar + Search + Protocol Filters
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                child: Column(
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (ctrl.isBatchPinging)
-                          FilledButton.tonalIcon(
-                            onPressed: ctrl.cancelBatchPing,
-                            icon: const Icon(Icons.stop_rounded, size: 18),
-                            label: Text(
-                              '${s.testingPing} (${ctrl.pingCompleted}/${ctrl.pingTotal})',
-                            ),
-                          )
-                        else
-                          FilledButton.icon(
-                            onPressed: allConfigs.isEmpty
-                                ? null
-                                : () => ctrl.pingSubscriptionConfigs(
-                                      widget.subscriptionId,
-                                    ),
-                            icon: const Icon(Icons.speed_rounded, size: 18),
-                            label: Text(s.pingAll),
-                          ),
-                        OutlinedButton.icon(
-                          onPressed: allConfigs.isEmpty
-                              ? null
-                              : () => ctrl.sortConfigsByPing(
-                                    widget.subscriptionId,
-                                  ),
-                          icon: const Icon(Icons.sort_rounded, size: 18),
-                          label: Text(s.sortByPing),
-                        ),
-                        FilledButton.tonalIcon(
-                          onPressed: allConfigs.isEmpty
-                              ? null
-                              : () async {
-                                  await ctrl.connectFastestInSubscription(
-                                    widget.subscriptionId,
-                                  );
-                                  if (context.mounted) {
-                                    Navigator.of(context).pop();
-                                  }
-                                },
-                          icon: const Icon(Icons.bolt_rounded, size: 18),
-                          label: Text(s.connectFastest),
-                        ),
-                      ],
-                    ),
-                    if (ctrl.isBatchPinging && ctrl.pingTotal > 0) ...[
-                      const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: LinearProgressIndicator(
-                          value: ctrl.pingCompleted / ctrl.pingTotal,
-                          minHeight: 5,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _searchCtrl,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                        hintText: s.searchConfigs,
-                        suffixText: isFa
-                            ? '${Formatters.toPersianDigits('${filtered.length}')} ${s.configsCount}'
-                            : '${filtered.length} ${s.configsCount}',
-                      ),
-                    ),
-                    if (availableProtocols.length > 1) ...[
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        height: 36,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
+          body: FocusTraversalGroup(
+            policy: OrderedTraversalPolicy(),
+            child: Column(
+              children: [
+                // Dedicated D-Pad & Touch Friendly Action Row (Ping, Sort, Connect Fastest)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Column(
+                    children: [
+                      FocusTraversalGroup(
+                        policy: OrderedTraversalPolicy(),
+                        child: Row(
                           children: [
-                            Padding(
-                              padding: const EdgeInsetsDirectional.only(end: 6),
-                              child: FilterChip(
-                                selected: _selectedProtocol == null,
-                                label: Text(s.allProtocols),
-                                onSelected: (_) =>
-                                    setState(() => _selectedProtocol = null),
-                              ),
-                            ),
-                            for (final proto in availableProtocols)
-                              Padding(
-                                padding: const EdgeInsetsDirectional.only(end: 6),
-                                child: FilterChip(
-                                  selected: _selectedProtocol == proto,
-                                  label: Text(proto.displayName),
-                                  onSelected: (_) => setState(() {
-                                    _selectedProtocol =
-                                        _selectedProtocol == proto ? null : proto;
-                                  }),
+                            Expanded(
+                              child: TvFocusCard(
+                                autofocus: ctrl.isTvMode,
+                                color: ctrl.isBatchPinging
+                                    ? AppTheme.dangerRose.withValues(alpha: 0.22)
+                                    : AppTheme.primaryIndigo
+                                        .withValues(alpha: 0.22),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 11,
                                 ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-
-              // Configs List
-              Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.dns_outlined,
-                              size: 48,
-                              color: Theme.of(context)
-                                  .iconTheme
-                                  .color
-                                  ?.withValues(alpha: 0.4),
-                            ),
-                            const SizedBox(height: 10),
-                            Text(s.noConfigsFound),
-                          ],
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final cfg = filtered[index];
-                          final isSelected = ctrl.selectedConfig?.id == cfg.id;
-                          final isActiveConnected = isSelected && ctrl.isConnected;
-                          final pColor = _protocolColor(cfg.protocol);
-                          final pingClr = _pingColor(cfg.pingMs);
-
-                          return TvFocusCard(
-                            selected: isSelected,
-                            selectedBorderColor: isActiveConnected
-                                ? AppTheme.connectedEmerald
-                                : AppTheme.primaryIndigo,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 12,
-                            ),
-                            onTap: () async {
-                              await ctrl.connect(cfg);
-                              if (context.mounted) {
-                                Navigator.of(context).pop();
-                              }
-                            },
-                            child: Row(
-                              children: [
-                                // Flag or Protocol Avatar
-                                Container(
-                                  width: 42,
-                                  height: 42,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: pColor.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Text(
-                                    cfg.countryFlag ??
-                                        cfg.protocol.displayName
-                                            .substring(0, 2)
-                                            .toUpperCase(),
-                                    style: TextStyle(
-                                      fontSize: cfg.countryFlag != null ? 20 : 13,
-                                      fontWeight: FontWeight.w800,
-                                      color: pColor,
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: allConfigs.isEmpty
+                                    ? null
+                                    : (ctrl.isBatchPinging
+                                        ? ctrl.cancelBatchPing
+                                        : () => ctrl.pingSubscriptionConfigs(
+                                              widget.subscriptionId,
+                                            )),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      ctrl.isBatchPinging
+                                          ? Icons.stop_rounded
+                                          : Icons.speed_rounded,
+                                      size: 18,
+                                      color: ctrl.isBatchPinging
+                                          ? AppTheme.dangerRose
+                                          : AppTheme.accentCyan,
                                     ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-
-                                // Name & Technical Metadata
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        cfg.name,
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        ctrl.isBatchPinging
+                                            ? '${ctrl.pingCompleted}/${ctrl.pingTotal}'
+                                            : s.pingAll,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w700,
-                                          fontSize: 14,
+                                          fontSize: 12.5,
                                         ),
                                       ),
-                                      const SizedBox(height: 4),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 4,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          _MiniTag(
-                                            label: cfg.protocol.displayName,
-                                            color: pColor,
-                                          ),
-                                          if (cfg.security != 'none')
-                                            _MiniTag(
-                                              label: cfg.security.toUpperCase(),
-                                              color: AppTheme.connectedEmerald,
-                                            ),
-                                          if (cfg.transport != 'tcp')
-                                            _MiniTag(
-                                              label: cfg.transport.toUpperCase(),
-                                              color: AppTheme.accentCyan,
-                                            ),
-                                          Text(
-                                            '${cfg.server}:${cfg.port}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(fontSize: 11),
-                                          ),
-                                        ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TvFocusCard(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 11,
+                                ),
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: allConfigs.isEmpty
+                                    ? null
+                                    : () => ctrl.sortConfigsByPing(
+                                          widget.subscriptionId,
+                                        ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(
+                                      Icons.sort_rounded,
+                                      size: 18,
+                                      color: AppTheme.persianGold,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        s.sortByPing,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12.5,
+                                        ),
                                       ),
-                                    ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TvFocusCard(
+                                color: AppTheme.connectedEmerald
+                                    .withValues(alpha: 0.2),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 11,
+                                ),
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: allConfigs.isEmpty
+                                    ? null
+                                    : () async {
+                                        await ctrl.connectFastestInSubscription(
+                                          widget.subscriptionId,
+                                        );
+                                        if (context.mounted) {
+                                          Navigator.of(context).pop();
+                                        }
+                                      },
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(
+                                      Icons.bolt_rounded,
+                                      size: 18,
+                                      color: AppTheme.connectedEmerald,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        s.connectFastest,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (ctrl.isBatchPinging && ctrl.pingTotal > 0) ...[
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: LinearProgressIndicator(
+                            value: ctrl.pingCompleted / ctrl.pingTotal,
+                            minHeight: 5,
+                          ),
+                        ),
+                      ],
+                      if (_showSearch) ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _searchCtrl,
+                          autofocus: !ctrl.isTvMode,
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            prefixIcon:
+                                const Icon(Icons.search_rounded, size: 20),
+                            hintText: s.searchConfigs,
+                            suffixText: isFa
+                                ? '${Formatters.toPersianDigits('${filtered.length}')} ${s.configsCount}'
+                                : '${filtered.length} ${s.configsCount}',
+                          ),
+                        ),
+                      ],
+                      if (availableProtocols.length > 1) ...[
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 36,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              Padding(
+                                padding:
+                                    const EdgeInsetsDirectional.only(end: 6),
+                                child: TvFocusCard(
+                                  selected: _selectedProtocol == null,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () =>
+                                      setState(() => _selectedProtocol = null),
+                                  child: Text(
+                                    '${s.allProtocols} (${isFa ? Formatters.toPersianDigits('${allConfigs.length}') : allConfigs.length})',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
-
-                                const SizedBox(width: 8),
-
-                                // Ping Pill (tappable for single-config test)
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () => ctrl.pingSingleConfig(cfg),
-                                  child: Container(
+                              ),
+                              for (final proto in availableProtocols)
+                                Padding(
+                                  padding:
+                                      const EdgeInsetsDirectional.only(end: 6),
+                                  child: TvFocusCard(
+                                    selected: _selectedProtocol == proto,
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
+                                      horizontal: 12,
                                       vertical: 6,
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: pingClr.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: pingClr.withValues(alpha: 0.35),
-                                      ),
-                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () => setState(() {
+                                      _selectedProtocol =
+                                          _selectedProtocol == proto
+                                              ? null
+                                              : proto;
+                                    }),
                                     child: Text(
-                                      Formatters.formatPing(
-                                        cfg.pingMs,
-                                        persian: isFa,
-                                      ),
-                                      style: TextStyle(
-                                        color: pingClr,
-                                        fontWeight: FontWeight.w700,
+                                      proto.displayName,
+                                      style: const TextStyle(
                                         fontSize: 12,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ),
                                 ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
 
-                                const SizedBox(width: 4),
-                                IconButton(
-                                  tooltip: 'Copy URI',
-                                  icon: const Icon(Icons.copy_rounded, size: 18),
-                                  onPressed: () {
-                                    Clipboard.setData(
-                                      ClipboardData(text: cfg.rawUri),
-                                    );
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(s.copiedUri),
-                                        duration: const Duration(seconds: 1),
+                // Configs List
+                Expanded(
+                  child: filtered.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.dns_outlined,
+                                size: 48,
+                                color: Theme.of(context)
+                                    .iconTheme
+                                    .color
+                                    ?.withValues(alpha: 0.4),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(s.noConfigsFound),
+                            ],
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: 8),
+                          itemBuilder: (context, index) {
+                            final cfg = filtered[index];
+                            final isSelected =
+                                ctrl.selectedConfig?.id == cfg.id;
+                            final isActiveConnected =
+                                isSelected && ctrl.isConnected;
+                            final pColor = _protocolColor(cfg.protocol);
+                            final pingClr = _pingColor(cfg.pingMs);
+
+                            return TvFocusCard(
+                              selected: isSelected,
+                              selectedBorderColor: isActiveConnected
+                                  ? AppTheme.connectedEmerald
+                                  : AppTheme.primaryIndigo,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              onTap: () async {
+                                await ctrl.connect(cfg);
+                                if (context.mounted) {
+                                  Navigator.of(context).pop();
+                                }
+                              },
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 42,
+                                    height: 42,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: pColor.withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      cfg.countryFlag ??
+                                          cfg.protocol.displayName
+                                              .substring(0, 2)
+                                              .toUpperCase(),
+                                      style: TextStyle(
+                                        fontSize:
+                                            cfg.countryFlag != null ? 20 : 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: pColor,
                                       ),
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          cfg.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            _MiniTag(
+                                              label: cfg.protocol.displayName,
+                                              color: pColor,
+                                            ),
+                                            if (cfg.security != 'none')
+                                              _MiniTag(
+                                                label:
+                                                    cfg.security.toUpperCase(),
+                                                color:
+                                                    AppTheme.connectedEmerald,
+                                              ),
+                                            if (cfg.transport != 'tcp')
+                                              _MiniTag(
+                                                label:
+                                                    cfg.transport.toUpperCase(),
+                                                color: AppTheme.accentCyan,
+                                              ),
+                                            Text(
+                                              '${cfg.server}:${cfg.port}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(fontSize: 11),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () => ctrl.pingSingleConfig(cfg),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: pingClr.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: pingClr.withValues(alpha: 0.35),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        Formatters.formatPing(
+                                          cfg.pingMs,
+                                          persian: isFa,
+                                        ),
+                                        style: TextStyle(
+                                          color: pingClr,
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (!ctrl.isTvMode) ...[
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      tooltip: 'Copy URI',
+                                      icon: const Icon(
+                                        Icons.copy_rounded,
+                                        size: 18,
+                                      ),
+                                      onPressed: () {
+                                        Clipboard.setData(
+                                          ClipboardData(text: cfg.rawUri),
+                                        );
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(s.copiedUri),
+                                            duration:
+                                                const Duration(seconds: 1),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
           ),
         );
       },

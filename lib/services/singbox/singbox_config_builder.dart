@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import '../../models/app_settings.dart';
 import '../../models/vpn_config.dart';
 
@@ -267,9 +268,16 @@ class SingBoxConfigBuilder {
           'googleadservices.com',
           'adservice.google.com',
           'ads.youtube.com',
+          'pagead2.googlesyndication.com',
+          'adnxs.com',
+          'taboola.com',
+          'outbrain.com',
           'yektanet.com',
           'mediaad.org',
           'sabavision.com',
+          'tapsell.ir',
+          'kaprila.com',
+          'adivery.com',
         ],
         'action': 'reject',
       });
@@ -397,6 +405,15 @@ class SingBoxConfigBuilder {
   }) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty || trimmed.toLowerCase() == 'local') {
+      // Android standalone sing-box binary lacks /etc/resolv.conf, so never emit type:local on Android
+      if (Platform.isAndroid) {
+        return {
+          'tag': tag,
+          'type': 'udp',
+          'server': '8.8.8.8',
+          if (detour != null && detour.isNotEmpty) 'detour': detour,
+        };
+      }
       return {
         'tag': tag,
         'type': 'local',
@@ -760,15 +777,62 @@ class SingBoxConfigBuilder {
           'ir',
           'shaparak.ir',
           'bmi.ir',
+          'mellat.ir',
+          'bsi.ir',
+          'tejaratbank.ir',
+          'samanbank.ir',
+          'pasargadbank.ir',
+          'bankmellat.ir',
+          'banksepah.ir',
+          'blu.bank',
+          'blubank.com',
+          'zarinpal.com',
           'digikala.com',
-          'aparat.com',
-          'divar.ir',
           'snapp.ir',
+          'snappfood.ir',
+          'snapp.market',
+          'tapsi.ir',
+          'divar.ir',
+          'sheypoor.com',
+          'torob.com',
+          'basalam.com',
+          'emalls.ir',
+          'alibaba.ir',
+          'mrbilit.com',
+          'flytoday.ir',
+          'aparat.com',
+          'filimo.com',
+          'namava.ir',
+          'telewebion.com',
+          'filmnet.ir',
           'rubika.ir',
           'eitaa.com',
           'bale.ai',
-          'telewebion.com',
-          'filimo.com',
+          'soroush-app.ir',
+          'gap.im',
+          'igap.net',
+          'varzesh3.com',
+          'tarafdari.com',
+          'zoomit.ir',
+          'digiato.com',
+          'cafebazaar.ir',
+          'myket.ir',
+          'nobitex.ir',
+          'wallex.ir',
+          'ramzinex.com',
+          'irancell.ir',
+          'mci.ir',
+          'rightel.ir',
+          'shatel.ir',
+          'asiatech.ir',
+          'parsonline.com',
+          'tci.ir',
+          'arvancloud.ir',
+          'abrarvan.com',
+          'sotoon.ir',
+          'soft98.ir',
+          'yasdl.com',
+          'downloadha.com',
         ];
       case RegionPreset.russia:
         return const ['ru', 'rf', 'su', 'yandex.ru', 'vk.com'];

@@ -40,6 +40,7 @@ android/key.properties
 windows/flutter/ephemeral/
 core_bin/
 releases/
+signing/
 *.exe
 *.dll
 !windows/runner/resources/*.ico

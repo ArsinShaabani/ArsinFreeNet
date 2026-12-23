@@ -670,6 +670,7 @@ class VpnEngine {
         '/f',
       ]);
       _windowsProxyWasModified = true;
+      await _notifyWinInetProxyChanged();
       _emitLog('Windows System Proxy enabled -> 127.0.0.1:$port');
     } catch (e) {
       _emitLog('Warning: Failed to set Windows System Proxy: $e');
@@ -693,7 +694,24 @@ class VpnEngine {
         '/f',
       ]);
       _windowsProxyWasModified = false;
+      await _notifyWinInetProxyChanged();
       _emitLog('Windows System Proxy restored');
+    } catch (_) {}
+  }
+
+  /// Notifies Windows WinINET (Chrome, Edge, Telegram, system apps) immediately
+  /// so System Proxy changes take effect in 0ms without needing to restart browsers.
+  Future<void> _notifyWinInetProxyChanged() async {
+    if (!Platform.isWindows) return;
+    try {
+      await Process.run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-Command',
+        r'Add-Type -MemberDefinition "[DllImport(\"wininet.dll\", SetLastError=true)] public static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);" -Name WinInet -Namespace Arsin; [Arsin.WinInet]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null; [Arsin.WinInet]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null',
+      ]);
     } catch (_) {}
   }
 

@@ -6,7 +6,7 @@ import '../../models/vpn_config.dart';
 
 class LocalStorageService {
   static const _kSettings = 'arsin_settings_v1';
-  static const _kSettingsSchema = 'arsin_settings_schema_v2';
+  static const _kSettingsSchema = 'arsin_settings_schema_v3';
   static const _kSubscriptions = 'arsin_subscriptions_v1';
   static const _kConfigsPrefix = 'arsin_configs_v1_';
   static const _kSelectedConfigId = 'arsin_selected_config_id_v1';
@@ -24,20 +24,26 @@ class LocalStorageService {
     final prefs = await _getPrefs();
     final raw = prefs.getString(_kSettings);
     if (raw == null || raw.isEmpty) {
-      await prefs.setInt(_kSettingsSchema, 2);
+      await prefs.setInt(_kSettingsSchema, 3);
       return const AppSettings();
     }
     try {
       var loaded = AppSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-      // Seamless v1.0 -> v1.1 migration: switch directDns to 'local' & cap to 100
+      // Seamless v1.0/v1.1 -> v1.2 migration:
+      // disable blocking remote rule-sets, fix Android directDns, use Apple captive URL
       final schema = prefs.getInt(_kSettingsSchema) ?? 1;
-      if (schema < 2) {
+      if (schema < 3) {
         loaded = loaded.copyWith(
-          directDns: loaded.directDns == '1.1.1.1' ? 'local' : loaded.directDns,
+          enableGeoRuleSets: false,
+          directDns: (loaded.directDns == 'local' || loaded.directDns == '1.1.1.1')
+              ? '8.8.8.8'
+              : loaded.directDns,
+          connectionTestUrl: 'http://captive.apple.com/hotspot-detect.html',
+          pingTimeoutMs: loaded.pingTimeoutMs < 4500 ? 5000 : loaded.pingTimeoutMs,
           maxConfigsPerSub:
               loaded.maxConfigsPerSub == 500 ? 100 : loaded.maxConfigsPerSub,
         );
-        await prefs.setInt(_kSettingsSchema, 2);
+        await prefs.setInt(_kSettingsSchema, 3);
         await saveSettings(loaded);
       }
       return loaded;

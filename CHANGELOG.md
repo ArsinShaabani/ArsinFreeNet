@@ -2,6 +2,22 @@
 
 All notable changes to **ArsinFreeNet** will be documented in this file.
 
+## [1.2.0] - 2026-12-23
+### Fixed
+- **VPN Connectivity Fixed on Both Windows & Android**:
+  - Removed blocking remote `.srs` GeoIP/GeoSite downloads (eliminated duplicate toggle); replaced with instant 100% offline Iran `.ir` + 55+ Iranian banking/shopping/streaming/telecom domains, Microsoft bypass, and Ads blocking (`sing-box` starts in 0.04s).
+  - Fixed Android standalone `libsingbox.so` DNS failure (auto-detects active ISP/Wi-Fi IPv4 DNS via `ConnectivityManager` instead of non-existent `/etc/resolv.conf`).
+  - Added Windows WinINET `InternetSetOptionW` broadcast so System Proxy applies instantaneously across Chrome, Edge, Telegram, and all apps.
+  - Default connection test URL updated to `http://captive.apple.com/hotspot-detect.html` with `5000ms` timeout.
+- **Windows In-App Auto-Updater & Setup Installer**:
+  - Added real Inno Setup Windows installer (`ArsinFreeNet-Setup-windows-x64.exe`) with silent in-place auto-upgrade & automatic relaunch.
+- **Permanent Release-Signed Android APKs**:
+  - Signed all Android Phone & TV APKs with a permanent RSA 2048-bit release keystore (v1+v2+v3) so in-app upgrades install cleanly without "App not installed" signature mismatches.
+- **Android TV D-Pad Navigation**:
+  - Rebuilt Subscription Configs action bar (`Ping All`, `Sort by Ping`, `Connect Fastest`) and protocol filters with dedicated `FocusTraversalGroup` + `TvFocusCard` buttons so remote controls reach every action effortlessly.
+- **Cleaner Settings Menu**:
+  - All collapsible settings sections now start collapsed by default and expand on click.
+
 ## [1.1.0] - 2026-12-23
 ### Fixed
 - **Android VPN No-Internet Root-Cause Fix**:

@@ -268,11 +268,13 @@ class AppUpdaterService {
   Future<InstallOutcome> _installWindowsUpdate(File downloadedFile) async {
     final lower = downloadedFile.path.toLowerCase();
     if (lower.endsWith('.exe')) {
+      // Launch real Inno Setup Windows installer smoothly & exit so files upgrade in place!
       await Process.start(
         downloadedFile.path,
-        const [],
+        const ['/SILENT', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS'],
         mode: ProcessStartMode.detached,
       );
+      Future<void>.delayed(const Duration(milliseconds: 500), () => exit(0));
       return InstallOutcome.launchedInstaller;
     }
 
@@ -285,19 +287,19 @@ class AppUpdaterService {
       final scriptPath = p.join(tempDir.path, 'arsin_apply_update.ps1');
 
       final psScript = '''
-param()
 \$ErrorActionPreference = 'SilentlyContinue'
 Start-Sleep -Seconds 2
 Stop-Process -Name 'sing-box' -Force
-for (\$i = 0; \$i -lt 20; \$i++) {
+for (\$i = 0; \$i -lt 30; \$i++) {
   if (-not (Get-Process -Id $pid -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 500
+  Start-Sleep -Milliseconds 400
 }
-if (Test-Path '$stageDir') { Remove-Item -Recurse -Force '$stageDir' }
-Expand-Archive -Path '${downloadedFile.path}' -DestinationPath '$stageDir' -Force
-Copy-Item -Path '$stageDir\\*' -Destination '$appDir' -Recurse -Force
-Start-Process -FilePath '${p.join(appDir, exeName)}'
-Remove-Item -Recurse -Force '$stageDir'
+Start-Sleep -Milliseconds 500
+if (Test-Path "$stageDir") { Remove-Item -Recurse -Force "$stageDir" }
+Expand-Archive -Path "${downloadedFile.path}" -DestinationPath "$stageDir" -Force
+Copy-Item -Path "$stageDir\\*" -Destination "$appDir" -Recurse -Force
+Start-Process -FilePath "${p.join(appDir, exeName)}"
+Remove-Item -Recurse -Force "$stageDir"
 ''';
 
       await File(scriptPath).writeAsString(psScript, flush: true);
@@ -314,7 +316,6 @@ Remove-Item -Recurse -Force '$stageDir'
         ],
         mode: ProcessStartMode.detached,
       );
-      // Exit current process so PowerShell updater can replace binaries cleanly
       Future<void>.delayed(const Duration(milliseconds: 600), () => exit(0));
       return InstallOutcome.launchedInstaller;
     }

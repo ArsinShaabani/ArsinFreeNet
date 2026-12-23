@@ -2,8 +2,8 @@ class AppConstants {
   AppConstants._();
 
   static const String appName = 'ArsinFreeNet';
-  static const String appVersion = '1.1.0';
-  static const int appBuildNumber = 2;
+  static const String appVersion = '1.2.0';
+  static const int appBuildNumber = 3;
 
   // Project GitHub repository for self-upgrade & community links
   static const String githubOwner = 'ArsinShaabani';
@@ -37,9 +37,10 @@ class AppConstants {
   static const int defaultMixedPort = 12334;
   static const int defaultClashApiPort = 19090;
   static const int defaultPingTestApiPort = 19199;
-  static const String defaultTestUrl = 'https://www.gstatic.com/generate_204';
+  static const String defaultTestUrl =
+      'http://captive.apple.com/hotspot-detect.html';
   static const String defaultRemoteDns = 'tcp://8.8.8.8';
-  // 'local' uses ISP system DNS directly (never blocked on Iranian mobile/Wi-Fi ISPs!)
-  static const String defaultDirectDns = 'local';
+  // Reliable direct DNS IP (never fails on Android where /etc/resolv.conf is absent)
+  static const String defaultDirectDns = '8.8.8.8';
   static const String channelName = 'ir.arsinfreenet.vpn/core';
 }

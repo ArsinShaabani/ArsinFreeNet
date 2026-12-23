@@ -13,6 +13,7 @@ class TvFocusCard extends StatefulWidget {
   final BorderRadius borderRadius;
   final bool selected;
   final Color? selectedBorderColor;
+  final bool autofocus;
 
   const TvFocusCard({
     super.key,
@@ -24,6 +25,7 @@ class TvFocusCard extends StatefulWidget {
     this.borderRadius = const BorderRadius.all(Radius.circular(18)),
     this.selected = false,
     this.selectedBorderColor,
+    this.autofocus = false,
   });
 
   @override
@@ -58,6 +60,7 @@ class _TvFocusCardState extends State<TvFocusCard> {
 
     return FocusableActionDetector(
       enabled: widget.onTap != null,
+      autofocus: widget.autofocus,
       shortcuts: const <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),

@@ -109,7 +109,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
         bypassLocalRegion: true,
         bypassMicrosoft: true,
         blockAds: true,
-        enableGeoRuleSets: true,
+        enableGeoRuleSets: false,
         enableFakeDns: true,
         enableLanShare: true,
         lanSharePort: 12338,
@@ -126,7 +126,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
 
       final dnsServers = (map['dns'] as Map)['servers'] as List<dynamic>;
       expect((dnsServers[0] as Map)['type'], 'tcp');
-      expect((dnsServers[1] as Map)['type'], 'local');
+      expect((dnsServers[1] as Map)['type'], 'udp');
       expect((dnsServers[2] as Map)['type'], 'fakeip');
 
       final inbounds = map['inbounds'] as List<dynamic>;
@@ -135,11 +135,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
 
       final route = map['route'] as Map<String, dynamic>;
       expect((route['default_domain_resolver'] as Map)['server'], 'direct-dns');
-      final ruleSets = route['rule_set'] as List<dynamic>;
-      expect(ruleSets.any((r) => (r as Map)['tag'] == 'geosite-ir'), isTrue);
-      expect(ruleSets.any((r) => (r as Map)['tag'] == 'geoip-ir'), isTrue);
-      expect(ruleSets.any((r) => (r as Map)['tag'] == 'geosite-microsoft'), isTrue);
-      expect(ruleSets.any((r) => (r as Map)['tag'] == 'geosite-ads'), isTrue);
+      expect(route.containsKey('rule_set'), isFalse);
 
       final outbounds = map['outbounds'] as List<dynamic>;
       final proxy = outbounds.first as Map<String, dynamic>;
@@ -147,7 +143,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       expect(proxy['tcp_keep_alive'], '30s');
       expect((proxy['tls'] as Map)['fragment'], isTrue);
 
-      // Verify batch URL-test ping config builder
+      // Verify batch URL-test ping config builder & defaults
       final batch = SingBoxConfigBuilder.buildBatchPingConfig(
         configs: [cfg],
         settings: settings,
@@ -156,6 +152,11 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       expect(batch.configIdToTag[cfg.id], 'p_0');
       expect(batch.configJson, contains('127.0.0.1:19199'));
       expect(const AppSettings().maxConfigsPerSub, 100);
+      expect(const AppSettings().enableGeoRuleSets, isFalse);
+      expect(
+        const AppSettings().connectionTestUrl,
+        'http://captive.apple.com/hotspot-detect.html',
+      );
     });
 
     test('places WireGuard into sing-box 1.14 endpoints block', () {

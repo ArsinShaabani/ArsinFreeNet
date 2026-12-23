@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -13,6 +15,7 @@ import android.util.Log
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.ConcurrentLinkedDeque
@@ -119,7 +122,13 @@ class ArsinVpnService : VpnService() {
 
         try {
             val workDir = File(filesDir, "singbox").apply { mkdirs() }
-            val configFile = File(workDir, "config.json").apply { writeText(configJson) }
+            // Resolve active ISP/Wi-Fi IPv4 DNS so standalone libsingbox.so never needs /etc/resolv.conf
+            val activeIspDns = detectActiveIpv4Dns() ?: "8.8.8.8"
+            val patchedJson = configJson
+                .replace("\"type\": \"local\"", "\"type\": \"udp\", \"server\": \"$activeIspDns\"")
+                .replace("\"type\":\"local\"", "\"type\":\"udp\",\"server\":\"$activeIspDns\"")
+            val configFile = File(workDir, "config.json").apply { writeText(patchedJson) }
+            pushLog("Using direct DNS: $activeIspDns")
 
             val singBoxBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
             if (!singBoxBin.exists()) {
@@ -268,6 +277,28 @@ class ArsinVpnService : VpnService() {
             Log.e(TAG, "Failed to start VPN service", e)
             stopVpnInternal()
             stopSelf()
+        }
+    }
+
+    private fun detectActiveIpv4Dns(): String? {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork ?: return null
+                val lp = cm.getLinkProperties(net) ?: return null
+                for (dns in lp.dnsServers) {
+                    if (dns is Inet4Address && !dns.isLoopbackAddress) {
+                        val ip = dns.hostAddress
+                        if (!ip.isNullOrEmpty() && !ip.startsWith("10.10.14.")) {
+                            return ip
+                        }
+                    }
+                }
+            }
+            null
+        } catch (_: Throwable) {
+            null
         }
     }
 

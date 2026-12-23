@@ -40,6 +40,8 @@ class AppSettings {
   final bool autoCheckIp;
   final bool startOnLogin;
   final bool startMinimized;
+  final bool minimizeToTrayOnClose;
+  final bool minimizeToTrayOnMinimize;
   final bool memoryLimit;
   final int urlTestIntervalMinutes;
   final bool useSystemTls;
@@ -112,6 +114,8 @@ class AppSettings {
     this.autoCheckIp = true,
     this.startOnLogin = false,
     this.startMinimized = false,
+    this.minimizeToTrayOnClose = true,
+    this.minimizeToTrayOnMinimize = true,
     this.memoryLimit = false,
     this.urlTestIntervalMinutes = 10,
     this.useSystemTls = true,
@@ -171,6 +175,8 @@ class AppSettings {
     bool? autoCheckIp,
     bool? startOnLogin,
     bool? startMinimized,
+    bool? minimizeToTrayOnClose,
+    bool? minimizeToTrayOnMinimize,
     bool? memoryLimit,
     int? urlTestIntervalMinutes,
     bool? useSystemTls,
@@ -227,6 +233,10 @@ class AppSettings {
       autoCheckIp: autoCheckIp ?? this.autoCheckIp,
       startOnLogin: startOnLogin ?? this.startOnLogin,
       startMinimized: startMinimized ?? this.startMinimized,
+      minimizeToTrayOnClose:
+          minimizeToTrayOnClose ?? this.minimizeToTrayOnClose,
+      minimizeToTrayOnMinimize:
+          minimizeToTrayOnMinimize ?? this.minimizeToTrayOnMinimize,
       memoryLimit: memoryLimit ?? this.memoryLimit,
       urlTestIntervalMinutes:
           urlTestIntervalMinutes ?? this.urlTestIntervalMinutes,
@@ -286,6 +296,8 @@ class AppSettings {
         'autoCheckIp': autoCheckIp,
         'startOnLogin': startOnLogin,
         'startMinimized': startMinimized,
+        'minimizeToTrayOnClose': minimizeToTrayOnClose,
+        'minimizeToTrayOnMinimize': minimizeToTrayOnMinimize,
         'memoryLimit': memoryLimit,
         'urlTestIntervalMinutes': urlTestIntervalMinutes,
         'useSystemTls': useSystemTls,
@@ -364,6 +376,9 @@ class AppSettings {
       autoCheckIp: json['autoCheckIp'] as bool? ?? true,
       startOnLogin: json['startOnLogin'] as bool? ?? false,
       startMinimized: json['startMinimized'] as bool? ?? false,
+      minimizeToTrayOnClose: json['minimizeToTrayOnClose'] as bool? ?? true,
+      minimizeToTrayOnMinimize:
+          json['minimizeToTrayOnMinimize'] as bool? ?? true,
       memoryLimit: json['memoryLimit'] as bool? ?? false,
       urlTestIntervalMinutes:
           (json['urlTestIntervalMinutes'] as num?)?.toInt() ?? 10,

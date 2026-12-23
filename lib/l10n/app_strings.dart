@@ -39,6 +39,25 @@ class AppStrings {
   String get pingAll => isFa ? 'پینگ همه' : 'Ping All';
   String get sortByPing => isFa ? 'مرتب‌سازی پینگ' : 'Sort by Ping';
   String get connectFastest => isFa ? 'اتصال به سریع‌ترین' : 'Connect Fastest';
+  String get speedTest => isFa ? 'تست سرعت' : 'Speed Test';
+  String get findBestWorking =>
+      isFa ? 'یافتن بهترین کانفیگ‌ها' : 'Find Best Working';
+  String get sortBySpeed => isFa ? 'مرتب‌سازی سرعت' : 'Sort by Speed';
+  String get speedTestScopeTitle =>
+      isFa ? 'انتخاب کانفیگ‌ها برای تست دانلود و آپلود' : 'Choose Configs to Speed Test';
+  String get speedScopeAll => isFa ? 'همه کانفیگ‌ها' : 'All Configs';
+  String get speedScopeGoodPing =>
+      isFa ? 'فقط پینگ خوب (≤ 600ms)' : 'Good Ping Only (≤ 600ms)';
+  String get speedScopeAllPinged =>
+      isFa ? 'همه پینگ‌داده‌ها' : 'All Pinged (Reachable)';
+  String get testingSpeed =>
+      isFa ? 'در حال تست دانلود و آپلود...' : 'Testing Download & Upload...';
+  String get findingBest => isFa
+      ? 'در حال یافتن بهترین کانفیگ سالم...'
+      : 'Finding best working configs...';
+  String get verifiedWorking => isFa ? 'تأییدشده (سالم)' : 'Verified Working';
+  String get testActiveSpeed =>
+      isFa ? 'تست سرعت اتصال' : 'Speed Test Active';
   String get testingPing => isFa ? 'در حال تست پینگ...' : 'Testing ping...';
   String get latency => isFa ? 'پینگ' : 'Ping';
 

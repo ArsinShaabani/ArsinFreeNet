@@ -95,6 +95,88 @@ class SingBoxConfigBuilder {
     );
   }
 
+  /// Builds a lightweight sing-box 1.14 JSON config with a `selector` outbound
+  /// (`speed-select`) and a local `mixed` proxy inbound (`127.0.0.1:<proxyPort>`)
+  /// so ArsinFreeNet can switch outbounds via Clash API in 2ms and run REAL
+  /// end-to-end Download & Upload speed tests across any batch of configs!
+  static ({String configJson, Map<String, String> configIdToTag})
+      buildBatchSpeedTestConfig({
+    required List<VpnConfig> configs,
+    required AppSettings settings,
+    required int proxyPort,
+    required int apiPort,
+  }) {
+    final outbounds = <Map<String, dynamic>>[];
+    final endpoints = <Map<String, dynamic>>[];
+    final idToTag = <String, String>{};
+    final candidateTags = <String>[];
+
+    for (var i = 0; i < configs.length; i++) {
+      final cfg = configs[i];
+      if (cfg.protocol == VpnProtocol.unknown || cfg.server.isEmpty) continue;
+      final tag = 's_$i';
+      try {
+        if (cfg.protocol == VpnProtocol.wireguard) {
+          endpoints.add(buildWireGuardEndpoint(cfg, tag: tag));
+        } else {
+          outbounds.add(buildOutbound(cfg, settings, tag: tag));
+        }
+        idToTag[cfg.id] = tag;
+        candidateTags.add(tag);
+      } catch (_) {
+        // Skip malformed configs cleanly
+      }
+    }
+    outbounds.add({'type': 'direct', 'tag': 'direct'});
+    final selectorTags =
+        candidateTags.isNotEmpty ? candidateTags : const ['direct'];
+    outbounds.insert(0, {
+      'type': 'selector',
+      'tag': 'speed-select',
+      'outbounds': selectorTags,
+      'default': selectorTags.first,
+    });
+
+    final map = <String, dynamic>{
+      'log': {'level': 'error', 'timestamp': false},
+      'dns': {
+        'servers': [
+          parseDnsServer(tag: 'direct-dns', raw: settings.directDns),
+        ],
+        'final': 'direct-dns',
+        'strategy': 'prefer_ipv4',
+      },
+      'inbounds': [
+        {
+          'type': 'mixed',
+          'tag': 'speed-mixed-in',
+          'listen': '127.0.0.1',
+          'listen_port': proxyPort,
+        },
+      ],
+      'outbounds': outbounds,
+      if (endpoints.isNotEmpty) 'endpoints': endpoints,
+      'route': {
+        'final': 'speed-select',
+        'auto_detect_interface': false,
+        'default_domain_resolver': {
+          'server': 'direct-dns',
+          'strategy': 'prefer_ipv4',
+        },
+      },
+      'experimental': {
+        'clash_api': {
+          'external_controller': '127.0.0.1:$apiPort',
+        },
+      },
+    };
+
+    return (
+      configJson: jsonEncode(map),
+      configIdToTag: idToTag,
+    );
+  }
+
   static Map<String, dynamic> buildConfigMap({
     required VpnConfig config,
     required AppSettings settings,
@@ -379,7 +461,9 @@ class SingBoxConfigBuilder {
         if (ruleSets.isNotEmpty) 'rule_set': ruleSets,
         'rules': routeRules,
         'final': 'proxy',
-        'auto_detect_interface': true,
+        // CRITICAL: On non-root Android, auto_detect_interface triggers SELinux Netlink /
+        // SO_BINDTODEVICE failures; VpnService.addDisallowedApplication already handles routing.
+        'auto_detect_interface': !Platform.isAndroid,
         'default_domain_resolver': {
           'server': 'direct-dns',
           'strategy': settings.directDnsStrategy.singBoxValue,

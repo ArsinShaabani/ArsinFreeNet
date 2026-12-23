@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -183,6 +185,76 @@ class _SettingsPageState extends State<SettingsPage> {
                       cfg.copyWith(startOnLogin: v),
                     ),
                   ),
+                  if (!kIsWeb && Platform.isWindows) ...[
+                    SwitchListTile(
+                      secondary: const Icon(Icons.minimize_rounded),
+                      title: Text(
+                        isFa
+                            ? 'کمینه در سینی کنار ساعت هنگام بستن'
+                            : 'Minimize to System Tray on Close',
+                      ),
+                      subtitle: Text(
+                        isFa
+                            ? 'با زدن ضربدر پنجره، برنامه کنار ساعت فعال می‌ماند'
+                            : 'Keeps VPN running in taskbar tray when closing window',
+                      ),
+                      value: cfg.minimizeToTrayOnClose,
+                      onChanged: (v) => controller.updateSettings(
+                        cfg.copyWith(minimizeToTrayOnClose: v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.arrow_downward_rounded),
+                      title: Text(
+                        isFa
+                            ? 'کمینه در سینی هنگام کوچک‌کردن پنجره'
+                            : 'Minimize to System Tray on Minimize',
+                      ),
+                      value: cfg.minimizeToTrayOnMinimize,
+                      onChanged: (v) => controller.updateSettings(
+                        cfg.copyWith(minimizeToTrayOnMinimize: v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.visibility_off_outlined),
+                      title: Text(
+                        isFa
+                            ? 'شروع در حالت کمینه (سینی نوار ابزار)'
+                            : 'Start Minimized to Tray',
+                      ),
+                      value: cfg.startMinimized,
+                      onChanged: (v) => controller.updateSettings(
+                        cfg.copyWith(startMinimized: v),
+                      ),
+                    ),
+                  ],
+                  if (!kIsWeb && Platform.isAndroid)
+                    ListTile(
+                      leading: Icon(
+                        controller.isIgnoringBatteryOptimizations
+                            ? Icons.battery_charging_full_rounded
+                            : Icons.battery_alert_rounded,
+                        color: controller.isIgnoringBatteryOptimizations
+                            ? AppTheme.connectedEmerald
+                            : AppTheme.warningAmber,
+                      ),
+                      title: Text(
+                        isFa
+                            ? 'حفظ اتصال VPN در پس‌زمینه (باتری)'
+                            : 'Keep VPN Alive in Background (Battery)',
+                      ),
+                      subtitle: Text(
+                        controller.isIgnoringBatteryOptimizations
+                            ? (isFa
+                                ? 'فعال • اندروید اتصال را قطع نمی‌کند'
+                                : 'Enabled • Unrestricted background VPN')
+                            : (isFa
+                                ? 'توصیه‌شده • لمس کنید تا محدودیت باتری برداشته شود'
+                                : 'Recommended • Tap to exempt from battery killer'),
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: controller.requestAndroidBatteryExemption,
+                    ),
                   SwitchListTile(
                     secondary: const Icon(Icons.memory_rounded),
                     title: Text(isFa ? 'محدودیت حافظه' : 'Memory Limit'),

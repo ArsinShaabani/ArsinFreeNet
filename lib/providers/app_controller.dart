@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../core/constants/app_constants.dart';
+import '../core/utils/formatters.dart';
 import '../l10n/app_strings.dart';
 import '../models/app_settings.dart';
 import '../models/subscription.dart';
@@ -10,6 +11,7 @@ import '../models/vpn_config.dart';
 import '../services/catalog/goida_catalog_service.dart';
 import '../services/parser/vpn_uri_parser.dart';
 import '../services/ping/ping_service.dart';
+import '../services/ping/speed_test_service.dart';
 import '../services/storage/local_storage_service.dart';
 import '../services/updater/app_updater_service.dart';
 import '../services/vpn/vpn_engine.dart';
@@ -54,12 +56,22 @@ class AppController extends ChangeNotifier {
   String? _catalogError;
   DateTime? _catalogRepoPushedAt;
 
-  // Subscription Sync & Batch Ping State
+  // Subscription Sync & Batch Ping / Speed Test State
   final Set<String> _syncingSubIds = {};
   bool _isBatchPinging = false;
   bool _cancelBatchPing = false;
   int _pingCompleted = 0;
   int _pingTotal = 0;
+
+  bool _isSpeedTesting = false;
+  bool _isFindingBest = false;
+  bool _cancelSpeedTest = false;
+  int _speedCompleted = 0;
+  int _speedTotal = 0;
+  String? _speedTestStatus;
+  String? _speedTestingConfigId;
+  bool _isIgnoringBatteryOpt = true;
+  DateTime _lastAndroidNotifUpdate = DateTime.fromMillisecondsSinceEpoch(0);
 
   // Logs & Platform
   final List<String> _logs = [];
@@ -114,6 +126,14 @@ class AppController extends ChangeNotifier {
   bool get isBatchPinging => _isBatchPinging;
   int get pingCompleted => _pingCompleted;
   int get pingTotal => _pingTotal;
+  bool get isSpeedTesting => _isSpeedTesting;
+  bool get isFindingBest => _isFindingBest;
+  bool get isAnyScanRunning => _isBatchPinging || _isSpeedTesting || _isFindingBest;
+  int get speedCompleted => _speedCompleted;
+  int get speedTotal => _speedTotal;
+  String? get speedTestStatus => _speedTestStatus;
+  String? get speedTestingConfigId => _speedTestingConfigId;
+  bool get isIgnoringBatteryOptimizations => _isIgnoringBatteryOpt;
   List<String> get logs => List.unmodifiable(_logs);
   AppUpdateInfo? get updateInfo => _updateInfo;
   bool get isCheckingUpdate => _isCheckingUpdate;
@@ -183,6 +203,7 @@ class AppController extends ChangeNotifier {
 
     if (!kIsWeb && Platform.isAndroid) {
       _isAndroidTv = await _vpnEngine.isAndroidTvDevice();
+      _isIgnoringBatteryOpt = await _vpnEngine.isIgnoringBatteryOptimizations();
       if (_settings.serviceMode == ServiceMode.systemProxy) {
         _settings = _settings.copyWith(serviceMode: ServiceMode.vpn);
       }
@@ -245,6 +266,15 @@ class AppController extends ChangeNotifier {
       downloadHistory: downHist,
       uploadHistory: upHist,
     );
+    if (!kIsWeb && Platform.isAndroid && isConnected) {
+      final now = DateTime.now();
+      if (now.difference(_lastAndroidNotifUpdate) >= const Duration(seconds: 2)) {
+        _lastAndroidNotifUpdate = now;
+        final text =
+            '↓ ${Formatters.formatSpeed(snap.downloadSpeedBps)}  ↑ ${Formatters.formatSpeed(snap.uploadSpeedBps)}';
+        unawaited(_vpnEngine.updateAndroidNotificationSpeed(text));
+      }
+    }
     notifyListeners();
   }
 
@@ -264,10 +294,16 @@ class AppController extends ChangeNotifier {
   Future<void> updateSettings(AppSettings updated) async {
     final prevLanPort = _settings.lanSharePort;
     final prevLanEnabled = _settings.enableLanShare;
+    final prevStartOnLogin = _settings.startOnLogin;
     _settings = updated;
     await _storage.saveSettings(updated);
     if (prevLanPort != updated.lanSharePort) {
       _lanShareStats = _lanShareStats.copyWith(port: updated.lanSharePort);
+    }
+    if (!kIsWeb &&
+        Platform.isWindows &&
+        prevStartOnLogin != updated.startOnLogin) {
+      await _vpnEngine.setWindowsStartOnLogin(updated.startOnLogin);
     }
     notifyListeners();
     if (isConnected &&
@@ -276,6 +312,19 @@ class AppController extends ChangeNotifier {
             prevLanPort != updated.lanSharePort)) {
       await connect(selectedConfig!);
     }
+  }
+
+  Future<void> requestAndroidBatteryExemption() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    await _vpnEngine.requestIgnoreBatteryOptimizations();
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    _isIgnoringBatteryOpt = await _vpnEngine.isIgnoringBatteryOptimizations();
+    notifyListeners();
+  }
+
+  Future<void> moveAndroidToBackground() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    await _vpnEngine.moveAndroidToBackground();
   }
 
   Future<void> toggleLanShare(bool enabled) async {
@@ -624,12 +673,338 @@ class AppController extends ChangeNotifier {
     return best;
   }
 
+  /// Connects to the fastest server from the active subscription (or across all
+  /// subscriptions if none is active). Directly usable from Home & Windows Tray!
+  Future<VpnConfig?> connectFastestGlobal() async {
+    final activeSub = selectedSubscription;
+    if (activeSub != null &&
+        (_configsBySub[activeSub.id]?.isNotEmpty ?? false)) {
+      return connectFastestInSubscription(activeSub.id);
+    }
+    for (final sub in _subscriptions) {
+      final list = _configsBySub[sub.id];
+      if (list != null && list.isNotEmpty) {
+        return connectFastestInSubscription(sub.id);
+      }
+    }
+    _lastError = strings.selectFromSubs;
+    notifyListeners();
+    return null;
+  }
+
+  // -------------------- REAL DOWNLOAD & UPLOAD SPEED TEST --------------------
+
+  void cancelSpeedTest() {
+    _cancelSpeedTest = true;
+    _cancelBatchPing = true;
+  }
+
+  Future<ConfigSpeedResult?> speedTestSingleConfig(VpnConfig config) async {
+    if (_isSpeedTesting || _isFindingBest) return null;
+    _isSpeedTesting = true;
+    _cancelSpeedTest = false;
+    _speedCompleted = 0;
+    _speedTotal = 1;
+    _speedTestingConfigId = config.id;
+    _speedTestStatus = config.name;
+    notifyListeners();
+
+    try {
+      ConfigSpeedResult result;
+      if (isConnected && selectedConfig?.id == config.id) {
+        result = await SpeedTestService.measureThroughProxy(
+          configId: config.id,
+          proxyPort: _settings.mixedPort,
+        );
+      } else {
+        final batch = await SpeedTestService.testBatch(
+          configs: [config],
+          settings: _settings,
+          engine: _vpnEngine,
+          isCancelled: () => _cancelSpeedTest,
+        );
+        result = batch[config.id] ??
+            ConfigSpeedResult(
+              configId: config.id,
+              downloadMbps: -1,
+              uploadMbps: -1,
+              isWorking: false,
+            );
+      }
+
+      _updateConfigSpeedInMemory(
+        config.subscriptionId,
+        config.id,
+        downloadMbps: result.downloadMbps,
+        uploadMbps: result.uploadMbps,
+        isWorking: result.isWorking,
+      );
+      await _storage.saveConfigsForSubscription(
+        config.subscriptionId,
+        _configsBySub[config.subscriptionId] ?? const [],
+      );
+      _appendLog(
+        'SpeedTest "${config.name}": ↓ ${result.downloadMbps} Mbps | ↑ ${result.uploadMbps} Mbps (${result.isWorking ? "OK" : "FAIL"})',
+      );
+      return result;
+    } finally {
+      _isSpeedTesting = false;
+      _speedTestingConfigId = null;
+      _speedTestStatus = null;
+      notifyListeners();
+    }
+  }
+
+  Future<ConfigSpeedResult?> speedTestActiveServer() async {
+    final cfg = selectedConfig;
+    if (cfg == null) return null;
+    return speedTestSingleConfig(cfg);
+  }
+
+  /// Runs real Download & Upload speed tests for configs in [subId] matching [filter]:
+  /// All configs, Good Ping (<=600ms), or All Pinged (>0ms).
+  Future<int> speedTestSubscriptionConfigs(
+    String subId,
+    SpeedTestFilter filter,
+  ) async {
+    final list = _configsBySub[subId];
+    if (list == null || list.isEmpty || isAnyScanRunning) return 0;
+
+    final targets = SpeedTestService.filterConfigs(list, filter);
+    if (targets.isEmpty) return 0;
+
+    _isSpeedTesting = true;
+    _cancelSpeedTest = false;
+    _speedCompleted = 0;
+    _speedTotal = targets.length;
+    _speedTestStatus = strings.testingSpeed;
+    notifyListeners();
+
+    var workingCount = 0;
+    try {
+      await SpeedTestService.testBatch(
+        configs: targets,
+        settings: _settings,
+        engine: _vpnEngine,
+        isCancelled: () => _cancelSpeedTest,
+        onResult: (res, cfg, completed, total) {
+          if (res.isWorking) workingCount++;
+          _updateConfigSpeedInMemory(
+            subId,
+            cfg.id,
+            downloadMbps: res.downloadMbps,
+            uploadMbps: res.uploadMbps,
+            isWorking: res.isWorking,
+          );
+          _speedCompleted = completed;
+          _speedTotal = total;
+          _speedTestingConfigId = cfg.id;
+          _speedTestStatus = res.isWorking
+              ? '${cfg.name} • ↓ ${Formatters.formatMbps(res.downloadMbps)} ↑ ${Formatters.formatMbps(res.uploadMbps)}'
+              : cfg.name;
+          notifyListeners();
+        },
+      );
+
+      sortConfigsBySpeed(subId);
+      await _storage.saveConfigsForSubscription(
+        subId,
+        _configsBySub[subId] ?? const [],
+      );
+      _appendLog(
+        'Speed test finished: $workingCount/${targets.length} verified working',
+      );
+      return workingCount;
+    } finally {
+      _isSpeedTesting = false;
+      _speedTestingConfigId = null;
+      _speedTestStatus = null;
+      notifyListeners();
+    }
+  }
+
+  void sortConfigsBySpeed(String subId) {
+    final list = List<VpnConfig>.from(_configsBySub[subId] ?? const []);
+    list.sort((a, b) {
+      final aWork = a.isVerifiedWorking == true;
+      final bWork = b.isVerifiedWorking == true;
+      if (aWork != bWork) return aWork ? -1 : 1;
+
+      final aDown = a.downloadMbps ?? -2;
+      final bDown = b.downloadMbps ?? -2;
+      if (aDown != bDown) return bDown.compareTo(aDown);
+
+      final pa = (a.pingMs != null && a.pingMs! > 0) ? a.pingMs! : 99999;
+      final pb = (b.pingMs != null && b.pingMs! > 0) ? b.pingMs! : 99999;
+      return pa.compareTo(pb);
+    });
+    _configsBySub[subId] = list;
+    notifyListeners();
+  }
+
+  /// Smart 2-Stage Best Config Finder:
+  /// 1) Runs real URL-test ping to shortlist responsive configs.
+  /// 2) Runs REAL end-to-end Download & Upload speed tests on the top candidates
+  ///    to verify actual internet throughput (never fooled by fake ping!).
+  /// 3) Sorts verified configs and optionally auto-connects to the #1 winner!
+  Future<VpnConfig?> findBestWorkingConfigs({
+    String? subId,
+    bool autoConnect = true,
+    int maxSpeedCandidates = 8,
+  }) async {
+    if (isAnyScanRunning) return null;
+
+    final targetSubId = subId ??
+        selectedSubscription?.id ??
+        (_subscriptions.isNotEmpty ? _subscriptions.first.id : null);
+    if (targetSubId == null) {
+      _lastError = strings.selectFromSubs;
+      notifyListeners();
+      return null;
+    }
+
+    final initialList = _configsBySub[targetSubId];
+    if (initialList == null || initialList.isEmpty) {
+      _lastError = strings.noConfigsFound;
+      notifyListeners();
+      return null;
+    }
+
+    _isFindingBest = true;
+    _cancelSpeedTest = false;
+    _cancelBatchPing = false;
+    _speedCompleted = 0;
+    _speedTotal = initialList.length;
+    _speedTestStatus = strings.testingPing;
+    _lastError = null;
+    notifyListeners();
+
+    try {
+      // Stage 1: Ensure we have fresh valid pings
+      var workingPinged =
+          initialList.where((c) => c.pingMs != null && c.pingMs! > 0).toList();
+      if (workingPinged.length < 3) {
+        await PingService.pingAllReal(
+          configs: initialList,
+          settings: _settings,
+          engine: _vpnEngine,
+          isCancelled: () => _cancelSpeedTest || _cancelBatchPing,
+          onResult: (configId, pingMs, completed, total) {
+            _updateConfigPingInMemory(targetSubId, configId, pingMs);
+            _speedCompleted = completed;
+            _speedTotal = total;
+            if (completed % 4 == 0 || completed == total) {
+              notifyListeners();
+            }
+          },
+        );
+      }
+
+      if (_cancelSpeedTest) return null;
+
+      sortConfigsByPing(targetSubId);
+      final sorted = _configsBySub[targetSubId] ?? const [];
+      workingPinged =
+          sorted.where((c) => c.pingMs != null && c.pingMs! > 0).toList();
+      final candidates = (workingPinged.isNotEmpty ? workingPinged : sorted)
+          .take(maxSpeedCandidates)
+          .toList();
+
+      if (candidates.isEmpty) return null;
+
+      // Stage 2: Real Download & Upload speed verification
+      _speedCompleted = 0;
+      _speedTotal = candidates.length;
+      _speedTestStatus = strings.testingSpeed;
+      notifyListeners();
+
+      VpnConfig? winner;
+      double bestScore = -1;
+
+      await SpeedTestService.testBatch(
+        configs: candidates,
+        settings: _settings,
+        engine: _vpnEngine,
+        isCancelled: () => _cancelSpeedTest,
+        onResult: (res, cfg, completed, total) {
+          _updateConfigSpeedInMemory(
+            targetSubId,
+            cfg.id,
+            downloadMbps: res.downloadMbps,
+            uploadMbps: res.uploadMbps,
+            isWorking: res.isWorking,
+          );
+          _speedCompleted = completed;
+          _speedTotal = total;
+          _speedTestingConfigId = cfg.id;
+          _speedTestStatus = res.isWorking
+              ? '✓ ${cfg.name} (↓ ${Formatters.formatMbps(res.downloadMbps)} ↑ ${Formatters.formatMbps(res.uploadMbps)})'
+              : '${cfg.name} (${strings.isFa ? "ناموفق" : "Failed"})';
+
+          if (res.isWorking && res.score > bestScore) {
+            bestScore = res.score;
+            winner = cfg.copyWith(
+              downloadMbps: res.downloadMbps,
+              uploadMbps: res.uploadMbps,
+              isVerifiedWorking: true,
+            );
+          }
+          notifyListeners();
+        },
+      );
+
+      sortConfigsBySpeed(targetSubId);
+      await _storage.saveConfigsForSubscription(
+        targetSubId,
+        _configsBySub[targetSubId] ?? const [],
+      );
+
+      if (winner != null) {
+        _appendLog(
+          'Best verified config: ${winner!.name} (↓ ${winner!.downloadMbps} Mbps, ↑ ${winner!.uploadMbps} Mbps)',
+        );
+        if (autoConnect && !_cancelSpeedTest) {
+          await connect(winner!);
+        }
+      } else if (!_cancelSpeedTest) {
+        _lastError = strings.isFa
+            ? 'هیچ کانفیگ سالمی با اینترنت فعال در این ساب پیدا نشد؛ ساب دیگری امتحان کنید.'
+            : 'No working config with real throughput found in this subscription.';
+      }
+      return winner;
+    } finally {
+      _isFindingBest = false;
+      _speedTestingConfigId = null;
+      _speedTestStatus = null;
+      notifyListeners();
+    }
+  }
+
   void _updateConfigPingInMemory(String subId, String configId, int pingMs) {
     final list = _configsBySub[subId];
     if (list == null) return;
     final idx = list.indexWhere((c) => c.id == configId);
     if (idx >= 0) {
       list[idx] = list[idx].copyWith(pingMs: pingMs);
+    }
+  }
+
+  void _updateConfigSpeedInMemory(
+    String subId,
+    String configId, {
+    required double downloadMbps,
+    required double uploadMbps,
+    required bool isWorking,
+  }) {
+    final list = _configsBySub[subId];
+    if (list == null) return;
+    final idx = list.indexWhere((c) => c.id == configId);
+    if (idx >= 0) {
+      list[idx] = list[idx].copyWith(
+        downloadMbps: downloadMbps,
+        uploadMbps: uploadMbps,
+        isVerifiedWorking: isWorking,
+      );
     }
   }
 

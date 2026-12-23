@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -5,11 +7,18 @@ import 'core/constants/app_constants.dart';
 import 'core/theme/app_theme.dart';
 import 'presentation/shell/main_shell.dart';
 import 'providers/app_controller.dart';
+import 'services/desktop/windows_tray_service.dart';
+
+WindowsTrayService? _windowsTrayService;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final controller = AppController();
   await controller.initialize();
+  if (!kIsWeb && Platform.isWindows) {
+    _windowsTrayService = WindowsTrayService(controller);
+    await _windowsTrayService!.initialize();
+  }
   runApp(ArsinFreeNetApp(controller: controller));
 }
 

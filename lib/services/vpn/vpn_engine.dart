@@ -74,6 +74,76 @@ class VpnEngine {
     }
   }
 
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'isIgnoringBatteryOptimizations',
+      );
+      return result ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> requestIgnoreBatteryOptimizations() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'requestIgnoreBatteryOptimizations',
+      );
+      return result ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> moveAndroidToBackground() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('moveToBackground');
+    } catch (_) {}
+  }
+
+  Future<void> updateAndroidNotificationSpeed(String text) async {
+    if (!Platform.isAndroid || !_isRunning) return;
+    try {
+      await _channel.invokeMethod<void>('updateNotificationSpeed', {
+        'text': text,
+      });
+    } catch (_) {}
+  }
+
+  /// Registers or removes ArsinFreeNet from Windows auto-start (HKCU Run).
+  Future<void> setWindowsStartOnLogin(bool enabled) async {
+    if (!Platform.isWindows) return;
+    const regKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
+    try {
+      if (enabled) {
+        final exePath = Platform.resolvedExecutable;
+        await Process.run('reg', [
+          'add',
+          regKey,
+          '/v',
+          'ArsinFreeNet',
+          '/t',
+          'REG_SZ',
+          '/d',
+          '"$exePath"',
+          '/f',
+        ]);
+      } else {
+        await Process.run('reg', [
+          'delete',
+          regKey,
+          '/v',
+          'ArsinFreeNet',
+          '/f',
+        ]);
+      }
+    } catch (_) {}
+  }
+
   /// Detects the primary private LAN IPv4 address for LAN VPN Sharing display.
   Future<String> detectLocalLanIp() async {
     try {

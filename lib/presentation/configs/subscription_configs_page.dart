@@ -4,6 +4,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/vpn_config.dart';
 import '../../providers/app_controller.dart';
+import '../../services/ping/speed_test_service.dart';
 import '../widgets/tv_focus_card.dart';
 
 class SubscriptionConfigsPage extends StatefulWidget {
@@ -59,6 +60,91 @@ class _SubscriptionConfigsPageState extends State<SubscriptionConfigsPage> {
         return const Color(0xFF14B8A6);
       default:
         return Colors.blueGrey;
+    }
+  }
+
+  Future<void> _showSpeedTestScopeDialog(
+    BuildContext context,
+    AppController ctrl,
+    List<VpnConfig> allConfigs,
+  ) async {
+    final s = ctrl.strings;
+    final isFa = ctrl.settings.isPersian;
+    final goodPingCount = allConfigs.where((c) => c.hasGoodPing).length;
+    final allPingedCount = allConfigs.where((c) => c.hasAnyPing).length;
+
+    final chosen = await showDialog<SpeedTestFilter>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.speed_rounded, color: AppTheme.persianGold),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                s.speedTestScopeTitle,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _SpeedScopeOption(
+              icon: Icons.select_all_rounded,
+              color: AppTheme.primaryIndigo,
+              title: s.speedScopeAll,
+              subtitle: isFa
+                  ? '${Formatters.toPersianDigits('${allConfigs.length}')} کانفیگ'
+                  : '${allConfigs.length} configs',
+              enabled: allConfigs.isNotEmpty,
+              onTap: () => Navigator.of(ctx).pop(SpeedTestFilter.all),
+            ),
+            const SizedBox(height: 8),
+            _SpeedScopeOption(
+              icon: Icons.bolt_rounded,
+              color: AppTheme.connectedEmerald,
+              title: s.speedScopeGoodPing,
+              subtitle: isFa
+                  ? '${Formatters.toPersianDigits('$goodPingCount')} کانفیگ با پینگ زیر ۶۰۰ms'
+                  : '$goodPingCount configs under 600ms',
+              enabled: goodPingCount > 0,
+              onTap: () => Navigator.of(ctx).pop(SpeedTestFilter.goodPing),
+            ),
+            const SizedBox(height: 8),
+            _SpeedScopeOption(
+              icon: Icons.network_ping_rounded,
+              color: AppTheme.accentCyan,
+              title: s.speedScopeAllPinged,
+              subtitle: isFa
+                  ? '${Formatters.toPersianDigits('$allPingedCount')} کانفیگ پینگ‌داده'
+                  : '$allPingedCount reachable configs',
+              enabled: allPingedCount > 0,
+              onTap: () => Navigator.of(ctx).pop(SpeedTestFilter.allPinged),
+            ),
+            if (allPingedCount == 0) ...[
+              const SizedBox(height: 10),
+              Text(
+                isFa
+                    ? 'نکته: برای استفاده از فیلتر پینگ خوب یا پینگ‌داده‌ها، ابتدا «پینگ همه» را بزنید.'
+                    : 'Tip: Run "Ping All" first to enable Good Ping or All Pinged filters.',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+        ],
+      ),
+    );
+
+    if (chosen != null) {
+      await ctrl.speedTestSubscriptionConfigs(widget.subscriptionId, chosen);
     }
   }
 
@@ -148,154 +234,340 @@ class _SubscriptionConfigsPageState extends State<SubscriptionConfigsPage> {
             policy: OrderedTraversalPolicy(),
             child: Column(
               children: [
-                // Dedicated D-Pad & Touch Friendly Action Row (Ping, Sort, Connect Fastest)
+                // Dedicated D-Pad & Touch Friendly 2-Row Action Bar
+                // Row 1: Ping All | Speed Test (All / Good Ping / All Pinged) | Find Best Working
+                // Row 2: Connect Fastest | Sort by Ping | Sort by Speed
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                   child: Column(
                     children: [
                       FocusTraversalGroup(
                         policy: OrderedTraversalPolicy(),
-                        child: Row(
+                        child: Column(
                           children: [
-                            Expanded(
-                              child: TvFocusCard(
-                                autofocus: ctrl.isTvMode,
-                                color: ctrl.isBatchPinging
-                                    ? AppTheme.dangerRose.withValues(alpha: 0.22)
-                                    : AppTheme.primaryIndigo
-                                        .withValues(alpha: 0.22),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 11,
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TvFocusCard(
+                                    autofocus: ctrl.isTvMode,
+                                    color: ctrl.isBatchPinging
+                                        ? AppTheme.dangerRose
+                                            .withValues(alpha: 0.22)
+                                        : AppTheme.primaryIndigo
+                                            .withValues(alpha: 0.22),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 10,
+                                    ),
+                                    borderRadius: BorderRadius.circular(13),
+                                    onTap: allConfigs.isEmpty
+                                        ? null
+                                        : (ctrl.isBatchPinging
+                                            ? ctrl.cancelBatchPing
+                                            : () =>
+                                                ctrl.pingSubscriptionConfigs(
+                                                  widget.subscriptionId,
+                                                )),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          ctrl.isBatchPinging
+                                              ? Icons.stop_rounded
+                                              : Icons.network_ping_rounded,
+                                          size: 17,
+                                          color: ctrl.isBatchPinging
+                                              ? AppTheme.dangerRose
+                                              : AppTheme.accentCyan,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            ctrl.isBatchPinging
+                                                ? '${ctrl.pingCompleted}/${ctrl.pingTotal}'
+                                                : s.pingAll,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: allConfigs.isEmpty
-                                    ? null
-                                    : (ctrl.isBatchPinging
-                                        ? ctrl.cancelBatchPing
-                                        : () => ctrl.pingSubscriptionConfigs(
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TvFocusCard(
+                                    color: ctrl.isSpeedTesting
+                                        ? AppTheme.dangerRose
+                                            .withValues(alpha: 0.22)
+                                        : AppTheme.persianGold
+                                            .withValues(alpha: 0.2),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 10,
+                                    ),
+                                    borderRadius: BorderRadius.circular(13),
+                                    onTap: allConfigs.isEmpty
+                                        ? null
+                                        : (ctrl.isSpeedTesting
+                                            ? ctrl.cancelSpeedTest
+                                            : () => _showSpeedTestScopeDialog(
+                                                  context,
+                                                  ctrl,
+                                                  allConfigs,
+                                                )),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          ctrl.isSpeedTesting
+                                              ? Icons.stop_rounded
+                                              : Icons.speed_rounded,
+                                          size: 17,
+                                          color: ctrl.isSpeedTesting
+                                              ? AppTheme.dangerRose
+                                              : AppTheme.persianGold,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            ctrl.isSpeedTesting
+                                                ? '${ctrl.speedCompleted}/${ctrl.speedTotal}'
+                                                : s.speedTest,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TvFocusCard(
+                                    color: ctrl.isFindingBest
+                                        ? AppTheme.dangerRose
+                                            .withValues(alpha: 0.22)
+                                        : AppTheme.connectedEmerald
+                                            .withValues(alpha: 0.22),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 10,
+                                    ),
+                                    borderRadius: BorderRadius.circular(13),
+                                    onTap: allConfigs.isEmpty
+                                        ? null
+                                        : (ctrl.isFindingBest
+                                            ? ctrl.cancelSpeedTest
+                                            : () async {
+                                                final win = await ctrl
+                                                    .findBestWorkingConfigs(
+                                                  subId: widget.subscriptionId,
+                                                  autoConnect: true,
+                                                );
+                                                if (win != null &&
+                                                    context.mounted) {
+                                                  Navigator.of(context).pop();
+                                                }
+                                              }),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          ctrl.isFindingBest
+                                              ? Icons.stop_rounded
+                                              : Icons.auto_awesome_rounded,
+                                          size: 17,
+                                          color: ctrl.isFindingBest
+                                              ? AppTheme.dangerRose
+                                              : AppTheme.connectedEmerald,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            ctrl.isFindingBest
+                                                ? '${ctrl.speedCompleted}/${ctrl.speedTotal}'
+                                                : s.findBestWorking,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TvFocusCard(
+                                    color: AppTheme.connectedEmerald
+                                        .withValues(alpha: 0.14),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 9,
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: allConfigs.isEmpty
+                                        ? null
+                                        : () async {
+                                            await ctrl
+                                                .connectFastestInSubscription(
                                               widget.subscriptionId,
-                                            )),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      ctrl.isBatchPinging
-                                          ? Icons.stop_rounded
-                                          : Icons.speed_rounded,
-                                      size: 18,
-                                      color: ctrl.isBatchPinging
-                                          ? AppTheme.dangerRose
-                                          : AppTheme.accentCyan,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        ctrl.isBatchPinging
-                                            ? '${ctrl.pingCompleted}/${ctrl.pingTotal}'
-                                            : s.pingAll,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 12.5,
+                                            );
+                                            if (context.mounted) {
+                                              Navigator.of(context).pop();
+                                            }
+                                          },
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        const Icon(
+                                          Icons.bolt_rounded,
+                                          size: 16,
+                                          color: AppTheme.connectedEmerald,
                                         ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: TvFocusCard(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 11,
-                                ),
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: allConfigs.isEmpty
-                                    ? null
-                                    : () => ctrl.sortConfigsByPing(
-                                          widget.subscriptionId,
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            s.connectFastest,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 11.5,
+                                            ),
+                                          ),
                                         ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const Icon(
-                                      Icons.sort_rounded,
-                                      size: 18,
-                                      color: AppTheme.persianGold,
+                                      ],
                                     ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        s.sortByPing,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 12.5,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TvFocusCard(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 9,
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: allConfigs.isEmpty
+                                        ? null
+                                        : () => ctrl.sortConfigsByPing(
+                                              widget.subscriptionId,
+                                            ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        const Icon(
+                                          Icons.sort_rounded,
+                                          size: 16,
+                                          color: AppTheme.accentCyan,
                                         ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: TvFocusCard(
-                                color: AppTheme.connectedEmerald
-                                    .withValues(alpha: 0.2),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 11,
-                                ),
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: allConfigs.isEmpty
-                                    ? null
-                                    : () async {
-                                        await ctrl.connectFastestInSubscription(
-                                          widget.subscriptionId,
-                                        );
-                                        if (context.mounted) {
-                                          Navigator.of(context).pop();
-                                        }
-                                      },
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const Icon(
-                                      Icons.bolt_rounded,
-                                      size: 18,
-                                      color: AppTheme.connectedEmerald,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        s.connectFastest,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 12.5,
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            s.sortByPing,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 11.5,
+                                            ),
+                                          ),
                                         ),
-                                      ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
-                              ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TvFocusCard(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 9,
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: allConfigs.isEmpty
+                                        ? null
+                                        : () => ctrl.sortConfigsBySpeed(
+                                              widget.subscriptionId,
+                                            ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        const Icon(
+                                          Icons.trending_up_rounded,
+                                          size: 16,
+                                          color: AppTheme.persianGold,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            s.sortBySpeed,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 11.5,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
                       ),
-                      if (ctrl.isBatchPinging && ctrl.pingTotal > 0) ...[
+                      if (ctrl.isAnyScanRunning) ...[
                         const SizedBox(height: 8),
+                        if (ctrl.speedTestStatus != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text(
+                              ctrl.speedTestStatus!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.accentCyan,
+                              ),
+                            ),
+                          ),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(8),
                           child: LinearProgressIndicator(
-                            value: ctrl.pingCompleted / ctrl.pingTotal,
+                            value: ctrl.isBatchPinging
+                                ? (ctrl.pingTotal > 0
+                                    ? ctrl.pingCompleted / ctrl.pingTotal
+                                    : null)
+                                : (ctrl.speedTotal > 0
+                                    ? ctrl.speedCompleted / ctrl.speedTotal
+                                    : null),
                             minHeight: 5,
                           ),
                         ),
@@ -490,22 +762,95 @@ class _SubscriptionConfigsPageState extends State<SubscriptionConfigsPage> {
                                                     cfg.transport.toUpperCase(),
                                                 color: AppTheme.accentCyan,
                                               ),
-                                            Text(
-                                              '${cfg.server}:${cfg.port}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodySmall
-                                                  ?.copyWith(fontSize: 11),
+                                              Text(
+                                                '${cfg.server}:${cfg.port}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall
+                                                    ?.copyWith(fontSize: 11),
+                                              ),
+                                            ],
+                                          ),
+                                          if (cfg.downloadMbps != null ||
+                                              cfg.uploadMbps != null) ...[
+                                            const SizedBox(height: 4),
+                                            Wrap(
+                                              spacing: 6,
+                                              runSpacing: 3,
+                                              children: [
+                                                if (cfg.isVerifiedWorking ==
+                                                    true)
+                                                  const _MiniTag(
+                                                    label: '✓ OK',
+                                                    color: AppTheme
+                                                        .connectedEmerald,
+                                                  ),
+                                                _MiniTag(
+                                                  label:
+                                                      '↓ ${Formatters.formatMbps(cfg.downloadMbps, persian: isFa)}',
+                                                  color: (cfg.downloadMbps ??
+                                                              -1) >
+                                                          0
+                                                      ? AppTheme
+                                                          .connectedEmerald
+                                                      : AppTheme.dangerRose,
+                                                ),
+                                                _MiniTag(
+                                                  label:
+                                                      '↑ ${Formatters.formatMbps(cfg.uploadMbps, persian: isFa)}',
+                                                  color:
+                                                      (cfg.uploadMbps ?? -1) > 0
+                                                          ? AppTheme
+                                                              .warningAmber
+                                                          : AppTheme.dangerRose,
+                                                ),
+                                              ],
                                             ),
                                           ],
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  InkWell(
+                                    const SizedBox(width: 6),
+                                    // Per-config Download/Upload Speed Test button
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(10),
+                                      onTap: ctrl.isAnyScanRunning
+                                          ? null
+                                          : () =>
+                                              ctrl.speedTestSingleConfig(cfg),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(7),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.persianGold
+                                              .withValues(alpha: 0.14),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          border: Border.all(
+                                            color: AppTheme.persianGold
+                                                .withValues(alpha: 0.32),
+                                          ),
+                                        ),
+                                        child: ctrl.speedTestingConfigId ==
+                                                cfg.id
+                                            ? const SizedBox(
+                                                width: 14,
+                                                height: 14,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                ),
+                                              )
+                                            : const Icon(
+                                                Icons.speed_rounded,
+                                                size: 16,
+                                                color: AppTheme.persianGold,
+                                              ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    InkWell(
                                     borderRadius: BorderRadius.circular(10),
                                     onTap: () => ctrl.pingSingleConfig(cfg),
                                     child: Container(
@@ -567,6 +912,71 @@ class _SubscriptionConfigsPageState extends State<SubscriptionConfigsPage> {
           ),
         );
       },
+    );
+  }
+}
+
+class _SpeedScopeOption extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _SpeedScopeOption({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.45,
+      child: TvFocusCard(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        borderRadius: BorderRadius.circular(12),
+        onTap: enabled ? onTap : null,
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: color, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded, size: 20),
+          ],
+        ),
+      ),
     );
   }
 }

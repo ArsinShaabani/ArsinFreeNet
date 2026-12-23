@@ -15,6 +15,7 @@ import android.util.Log
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.io.RandomAccessFile
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -26,6 +27,7 @@ class ArsinVpnService : VpnService() {
     companion object {
         const val ACTION_START = "ir.arsinfreenet.vpn.START"
         const val ACTION_STOP = "ir.arsinfreenet.vpn.STOP"
+        const val ACTION_UPDATE_SPEED = "ir.arsinfreenet.vpn.UPDATE_SPEED"
         const val EXTRA_CONFIG_JSON = "config_json"
         const val EXTRA_MIXED_PORT = "mixed_port"
         const val EXTRA_TUN_MTU = "tun_mtu"
@@ -35,6 +37,7 @@ class ArsinVpnService : VpnService() {
         const val EXTRA_PROXY_USER = "proxy_user"
         const val EXTRA_PROXY_PASS = "proxy_pass"
         const val EXTRA_MEMORY_LIMIT = "memory_limit"
+        const val EXTRA_SPEED_TEXT = "speed_text"
 
         private const val TAG = "ArsinVpnService"
         private const val CHANNEL_ID = "arsin_freenet_vpn_channel"
@@ -43,12 +46,14 @@ class ArsinVpnService : VpnService() {
         val isServiceRunning = AtomicBoolean(false)
         @Volatile
         var lastError: String? = null
+        @Volatile
+        var activeServerName: String = "ArsinFreeNet"
 
         private val logBuffer = ConcurrentLinkedDeque<String>()
 
         fun pushLog(line: String) {
             logBuffer.addLast(line)
-            while (logBuffer.size > 250) {
+            while (logBuffer.size > 300) {
                 logBuffer.pollFirst()
             }
         }
@@ -66,18 +71,36 @@ class ArsinVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var singBoxProcess: Process? = null
     private var logReaderThread: Thread? = null
+    private var hevLogTailThread: Thread? = null
+    private val shouldTailHevLog = AtomicBoolean(false)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopVpnInternal()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+                ArsinTileService.requestTileUpdate(this)
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_UPDATE_SPEED -> {
+                if (isServiceRunning.get()) {
+                    val speedText = intent.getStringExtra(EXTRA_SPEED_TEXT) ?: ""
+                    if (speedText.isNotEmpty()) {
+                        updateNotification(activeServerName, speedText)
+                    }
+                }
+                return START_STICKY
             }
             ACTION_START -> {
                 val configJson = intent.getStringExtra(EXTRA_CONFIG_JSON) ?: return START_NOT_STICKY
                 val mixedPort = intent.getIntExtra(EXTRA_MIXED_PORT, 12334)
-                val tunMtu = intent.getIntExtra(EXTRA_TUN_MTU, 8500).coerceIn(1280, 9000)
+                val tunMtu = intent.getIntExtra(EXTRA_TUN_MTU, 8500).coerceIn(1280, 8500)
                 val ipv6 = intent.getBooleanExtra(EXTRA_IPV6, false)
                 val serverName = intent.getStringExtra(EXTRA_SERVER_NAME) ?: "ArsinFreeNet"
                 val proxyOnly = intent.getBooleanExtra(EXTRA_PROXY_ONLY, false)
@@ -85,13 +108,15 @@ class ArsinVpnService : VpnService() {
                 val proxyPass = intent.getStringExtra(EXTRA_PROXY_PASS) ?: ""
                 val memoryLimit = intent.getBooleanExtra(EXTRA_MEMORY_LIMIT, false)
 
-                startForegroundWithNotification(serverName)
+                activeServerName = serverName
+                startForegroundWithNotification(serverName, "Connecting...")
                 Thread {
                     startVpnInternal(
                         configJson = configJson,
                         mixedPort = mixedPort,
                         tunMtu = tunMtu,
                         ipv6 = ipv6,
+                        serverName = serverName,
                         proxyOnly = proxyOnly,
                         proxyUser = proxyUser,
                         proxyPass = proxyPass,
@@ -112,6 +137,7 @@ class ArsinVpnService : VpnService() {
         mixedPort: Int,
         tunMtu: Int,
         ipv6: Boolean,
+        serverName: String,
         proxyOnly: Boolean,
         proxyUser: String,
         proxyPass: String,
@@ -122,13 +148,18 @@ class ArsinVpnService : VpnService() {
 
         try {
             val workDir = File(filesDir, "singbox").apply { mkdirs() }
-            // Resolve active ISP/Wi-Fi IPv4 DNS so standalone libsingbox.so never needs /etc/resolv.conf
+            // Resolve real physical Wi-Fi/Cellular IPv4 DNS before establishing TUN
             val activeIspDns = detectActiveIpv4Dns() ?: "8.8.8.8"
-            val patchedJson = configJson
+            var patchedJson = configJson
                 .replace("\"type\": \"local\"", "\"type\": \"udp\", \"server\": \"$activeIspDns\"")
                 .replace("\"type\":\"local\"", "\"type\":\"udp\",\"server\":\"$activeIspDns\"")
+            // Safety guard: never allow auto_detect_interface:true on non-root Android
+            patchedJson = patchedJson
+                .replace("\"auto_detect_interface\": true", "\"auto_detect_interface\": false")
+                .replace("\"auto_detect_interface\":true", "\"auto_detect_interface\":false")
+
             val configFile = File(workDir, "config.json").apply { writeText(patchedJson) }
-            pushLog("Using direct DNS: $activeIspDns")
+            pushLog("Android direct DNS: $activeIspDns")
 
             val singBoxBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
             if (!singBoxBin.exists()) {
@@ -148,7 +179,7 @@ class ArsinVpnService : VpnService() {
             val proc = pb.start()
             singBoxProcess = proc
 
-            // CRITICAL: Always drain stdout/stderr so sing-box NEVER deadlocks on 64KB Android pipe buffer!
+            // Always drain stdout/stderr so sing-box never blocks on Android's 64KB pipe buffer
             logReaderThread = Thread {
                 try {
                     BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
@@ -169,7 +200,7 @@ class ArsinVpnService : VpnService() {
                 start()
             }
 
-            // Wait up to 4.5s for sing-box to actually bind 127.0.0.1:<mixedPort> before establishing TUN
+            // Wait up to 4.5s for sing-box to bind 127.0.0.1:<mixedPort> before establishing TUN
             val ready = waitForPortReady(mixedPort, proc, timeoutMs = 4500)
             if (!ready) {
                 val msg = lastError ?: "sing-box core failed to bind port $mixedPort"
@@ -182,21 +213,25 @@ class ArsinVpnService : VpnService() {
             pushLog("CORE ready on 127.0.0.1:$mixedPort")
 
             if (!proxyOnly) {
+                // Follow official heiher/sockstun VpnService configuration:
+                // - setBlocking(false) is REQUIRED for hev-socks5-tunnel's epoll event loop!
+                // - mapdns (198.18.0.2:53 -> 100.64.0.0/10) converts all DNS queries into
+                //   instant SOCKS5 DOMAIN requests to sing-box (zero DNS leak, works even when
+                //   UDP 53 is blocked or proxy doesn't relay UDP!).
                 val builder = Builder()
                     .setSession("ArsinFreeNet")
+                    .setBlocking(false)
                     .setMtu(tunMtu)
-                    .addAddress("10.10.14.1", 30)
+                    .addAddress("198.18.0.1", 30)
                     .addRoute("0.0.0.0", 0)
-                    .addDnsServer("1.1.1.1")
-                    .addDnsServer("8.8.8.8")
+                    .addDnsServer("198.18.0.2")
 
                 if (ipv6) {
                     builder.addAddress("fc00::1", 126)
                     builder.addRoute("::", 0)
-                    builder.addDnsServer("2606:4700:4700::1111")
                 }
 
-                // Bypass our own package so libsingbox.so traffic goes straight to physical network (prevents loop!)
+                // Bypass our own package so libsingbox.so traffic goes straight to physical network
                 try {
                     builder.addDisallowedApplication(packageName)
                 } catch (e: Exception) {
@@ -217,35 +252,44 @@ class ArsinVpnService : VpnService() {
                 }
                 vpnInterface = pfd
 
-                // Allow Android to dynamically follow Wi-Fi <-> Cellular handoffs
+                // Follow dynamic Wi-Fi <-> Cellular network handoffs seamlessly
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
                     try {
                         setUnderlyingNetworks(null)
                     } catch (_: Throwable) {}
                 }
 
+                val hevLogFile = File(workDir, "hev.log").apply {
+                    if (exists()) delete()
+                }
                 val escapedUser = proxyUser.replace("'", "''")
                 val escapedPass = proxyPass.replace("'", "''")
                 val hevYaml = buildString {
+                    appendLine("misc:")
+                    appendLine("  task-stack-size: 86016")
+                    appendLine("  connect-timeout: 10000")
+                    appendLine("  tcp-read-write-timeout: 300000")
+                    appendLine("  udp-read-write-timeout: 60000")
+                    appendLine("  log-file: '${hevLogFile.absolutePath}'")
+                    appendLine("  log-level: warn")
                     appendLine("tunnel:")
                     appendLine("  mtu: $tunMtu")
-                    appendLine("  ipv4: 10.10.14.1")
-                    if (ipv6) {
-                        appendLine("  ipv6: 'fc00::1'")
-                    }
+                    appendLine("  icmp: 'reply'")
                     appendLine("socks5:")
                     appendLine("  port: $mixedPort")
-                    appendLine("  address: 127.0.0.1")
+                    appendLine("  address: '127.0.0.1'")
+                    appendLine("  domain-address-type: 'unspec'")
                     appendLine("  udp: 'udp'")
                     if (escapedUser.isNotEmpty() && escapedPass.isNotEmpty()) {
                         appendLine("  username: '$escapedUser'")
                         appendLine("  password: '$escapedPass'")
                     }
-                    appendLine("misc:")
-                    appendLine("  tcp-read-write-timeout: 300000")
-                    appendLine("  udp-read-write-timeout: 60000")
-                    appendLine("  task-stack-size: 81920")
-                    appendLine("  log-level: warn")
+                    appendLine("mapdns:")
+                    appendLine("  address: 198.18.0.2")
+                    appendLine("  port: 53")
+                    appendLine("  network: 100.64.0.0")
+                    appendLine("  netmask: 255.192.0.0")
+                    appendLine("  cache-size: 10000")
                 }
                 val hevConfigFile = File(workDir, "hev-socks5-tunnel.yaml").apply {
                     writeText(hevYaml)
@@ -253,13 +297,14 @@ class ArsinVpnService : VpnService() {
 
                 if (TProxyService.isAvailable()) {
                     val ok = TProxyService.start(hevConfigFile.absolutePath, pfd.fd)
-                    pushLog("HevSocks5Tunnel started=$ok (fd=${pfd.fd}, mtu=$tunMtu)")
+                    pushLog("HevSocks5Tunnel started=$ok (fd=${pfd.fd}, mtu=$tunMtu, mapdns=198.18.0.2)")
                     if (!ok) {
                         lastError = "HevSocks5Tunnel failed to attach to TUN fd"
                         stopVpnInternal()
                         stopSelf()
                         return
                     }
+                    startHevLogTail(hevLogFile)
                 } else {
                     lastError = "libhev-socks5-tunnel.so missing from APK"
                     pushLog("ERROR: $lastError")
@@ -270,13 +315,47 @@ class ArsinVpnService : VpnService() {
             }
 
             isServiceRunning.set(true)
-            pushLog("Android VPN tunnel ACTIVE")
+            updateNotification(serverName, "Connected • Tunnel active")
+            ArsinTileService.requestTileUpdate(this)
+            pushLog("Android VPN tunnel ACTIVE (non-blocking TUN + mapdns)")
         } catch (e: Exception) {
             lastError = e.message ?: e.toString()
             pushLog("ERROR: Failed to start VPN service: $lastError")
             Log.e(TAG, "Failed to start VPN service", e)
             stopVpnInternal()
             stopSelf()
+        }
+    }
+
+    private fun startHevLogTail(logFile: File) {
+        shouldTailHevLog.set(true)
+        hevLogTailThread = Thread {
+            var pos = 0L
+            while (shouldTailHevLog.get()) {
+                try {
+                    if (logFile.exists() && logFile.length() > pos) {
+                        RandomAccessFile(logFile, "r").use { raf ->
+                            raf.seek(pos)
+                            var line = raf.readLine()
+                            while (line != null) {
+                                val trimmed = line.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    pushLog("TUN: $trimmed")
+                                }
+                                line = raf.readLine()
+                            }
+                            pos = raf.filePointer
+                        }
+                    }
+                    Thread.sleep(1500)
+                } catch (_: Throwable) {
+                    break
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "HevLogTail"
+            start()
         }
     }
 
@@ -290,7 +369,10 @@ class ArsinVpnService : VpnService() {
                 for (dns in lp.dnsServers) {
                     if (dns is Inet4Address && !dns.isLoopbackAddress) {
                         val ip = dns.hostAddress
-                        if (!ip.isNullOrEmpty() && !ip.startsWith("10.10.14.")) {
+                        if (!ip.isNullOrEmpty() &&
+                            !ip.startsWith("10.10.14.") &&
+                            !ip.startsWith("198.18.")
+                        ) {
                             return ip
                         }
                     }
@@ -331,6 +413,9 @@ class ArsinVpnService : VpnService() {
 
     private fun stopVpnInternal() {
         isServiceRunning.set(false)
+        shouldTailHevLog.set(false)
+        hevLogTailThread = null
+
         try {
             if (TProxyService.isRunning()) {
                 TProxyService.stop()
@@ -349,7 +434,7 @@ class ArsinVpnService : VpnService() {
         logReaderThread = null
     }
 
-    private fun startForegroundWithNotification(serverName: String) {
+    private fun buildNotification(title: String, subtitle: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -357,7 +442,8 @@ class ArsinVpnService : VpnService() {
                 "ArsinFreeNet VPN",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Active VPN tunnel notification"
+                description = "Active VPN tunnel status & live speed"
+                setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
         }
@@ -365,7 +451,9 @@ class ArsinVpnService : VpnService() {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -383,11 +471,12 @@ class ArsinVpnService : VpnService() {
             Notification.Builder(this)
         }
 
-        val notification = builder
-            .setContentTitle("ArsinFreeNet")
-            .setContentText(serverName)
+        return builder
+            .setContentTitle("ArsinFreeNet • $title")
+            .setContentText(subtitle)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
             .addAction(
                 Notification.Action.Builder(
@@ -397,7 +486,10 @@ class ArsinVpnService : VpnService() {
                 ).build()
             )
             .build()
+    }
 
+    private fun startForegroundWithNotification(serverName: String, subtitle: String) {
+        val notification = buildNotification(serverName, subtitle)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -409,14 +501,23 @@ class ArsinVpnService : VpnService() {
         }
     }
 
+    private fun updateNotification(serverName: String, subtitle: String) {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.notify(NOTIFICATION_ID, buildNotification(serverName, subtitle))
+        } catch (_: Throwable) {}
+    }
+
     override fun onRevoke() {
         stopVpnInternal()
+        ArsinTileService.requestTileUpdate(this)
         stopSelf()
         super.onRevoke()
     }
 
     override fun onDestroy() {
         stopVpnInternal()
+        ArsinTileService.requestTileUpdate(this)
         super.onDestroy()
     }
 }

@@ -1,15 +1,21 @@
 package ir.arsinfreenet.vpn
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -17,6 +23,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -24,6 +31,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "ir.arsinfreenet.vpn/core"
         private const val VPN_PERMISSION_REQUEST_CODE = 7742
+        private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 7743
     }
 
     private var pendingStartArgs: Map<String, Any?>? = null
@@ -32,6 +40,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        requestNotificationPermissionIfNeeded()
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -42,6 +51,29 @@ class MainActivity : FlutterActivity() {
                     "getDeviceAbi" -> {
                         val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: "universal"
                         result.success(primaryAbi)
+                    }
+                    "isIgnoringBatteryOptimizations" -> {
+                        result.success(isIgnoringBatteryOptimizations())
+                    }
+                    "requestIgnoreBatteryOptimizations" -> {
+                        result.success(openBatteryOptimizationExemption())
+                    }
+                    "moveToBackground" -> {
+                        moveTaskToBack(true)
+                        result.success(true)
+                    }
+                    "updateNotificationSpeed" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        if (ArsinVpnService.isServiceRunning.get() && text.isNotEmpty()) {
+                            try {
+                                val intent = Intent(this, ArsinVpnService::class.java).apply {
+                                    action = ArsinVpnService.ACTION_UPDATE_SPEED
+                                    putExtra(ArsinVpnService.EXTRA_SPEED_TEXT, text)
+                                }
+                                startService(intent)
+                            } catch (_: Throwable) {}
+                        }
+                        result.success(true)
                     }
                     "installApk" -> {
                         val path = call.argument<String>("path")
@@ -117,15 +149,86 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !detectAndroidTv()) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                try {
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        NOTIFICATION_PERMISSION_REQUEST_CODE
+                    )
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        return try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(packageName) == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun openBatteryOptimizationExemption(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        return try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun detectActiveIpv4Dns(): String {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return "8.8.8.8"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork ?: return "8.8.8.8"
+                val lp = cm.getLinkProperties(net) ?: return "8.8.8.8"
+                for (dns in lp.dnsServers) {
+                    if (dns is Inet4Address && !dns.isLoopbackAddress) {
+                        val ip = dns.hostAddress
+                        if (!ip.isNullOrEmpty() &&
+                            !ip.startsWith("10.10.14.") &&
+                            !ip.startsWith("198.18.")
+                        ) {
+                            return ip
+                        }
+                    }
+                }
+            }
+            "8.8.8.8"
+        } catch (_: Throwable) {
+            "8.8.8.8"
+        }
+    }
+
     private fun startPingTestCore(configJson: String, apiPort: Int): Boolean {
         stopPingTestCore()
         return try {
             val singBoxBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
             if (!singBoxBin.exists()) return false
             val testDir = File(cacheDir, "singbox_ping").apply { mkdirs() }
+            val activeDns = detectActiveIpv4Dns()
             val patched = configJson
-                .replace("\"type\": \"local\"", "\"type\": \"udp\", \"server\": \"8.8.8.8\"")
-                .replace("\"type\":\"local\"", "\"type\":\"udp\",\"server\":\"8.8.8.8\"")
+                .replace("\"type\": \"local\"", "\"type\": \"udp\", \"server\": \"$activeDns\"")
+                .replace("\"type\":\"local\"", "\"type\":\"udp\",\"server\":\"$activeDns\"")
+                .replace("\"auto_detect_interface\": true", "\"auto_detect_interface\": false")
+                .replace("\"auto_detect_interface\":true", "\"auto_detect_interface\":false")
             val cfgFile = File(testDir, "ping_config.json").apply { writeText(patched) }
 
             val pb = ProcessBuilder(singBoxBin.absolutePath, "run", "-c", cfgFile.absolutePath)

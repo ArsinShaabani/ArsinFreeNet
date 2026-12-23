@@ -6,6 +6,7 @@ import 'package:arsin_freenet/models/vpn_config.dart';
 import 'package:arsin_freenet/providers/app_controller.dart';
 import 'package:arsin_freenet/services/catalog/goida_catalog_service.dart';
 import 'package:arsin_freenet/services/parser/vpn_uri_parser.dart';
+import 'package:arsin_freenet/services/ping/speed_test_service.dart';
 import 'package:arsin_freenet/services/singbox/singbox_config_builder.dart';
 import 'package:arsin_freenet/services/updater/app_updater_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -194,6 +195,76 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       expect(Formatters.toPersianDigits('123ms'), '۱۲۳ms');
       expect(Formatters.formatBytes(1024 * 1024), '1.0 MB');
       expect(Formatters.formatPing(-1, persian: true), 'خطا');
+      expect(Formatters.formatMbps(12.34), '12.3 Mbps');
+      expect(Formatters.formatMbps(5.5, persian: true), '۵.۵۰ Mbps');
+    });
+
+    test('filters configs for speed test scope (all / goodPing / allPinged)', () {
+      final list = [
+        const VpnConfig(
+          id: '1',
+          subscriptionId: 's',
+          name: 'Fast',
+          protocol: VpnProtocol.vless,
+          server: '1.1.1.1',
+          port: 443,
+          rawUri: 'vless://1',
+          pingMs: 180,
+        ),
+        const VpnConfig(
+          id: '2',
+          subscriptionId: 's',
+          name: 'Slow',
+          protocol: VpnProtocol.vless,
+          server: '2.2.2.2',
+          port: 443,
+          rawUri: 'vless://2',
+          pingMs: 1100,
+        ),
+        const VpnConfig(
+          id: '3',
+          subscriptionId: 's',
+          name: 'Dead',
+          protocol: VpnProtocol.vless,
+          server: '3.3.3.3',
+          port: 443,
+          rawUri: 'vless://3',
+          pingMs: -1,
+        ),
+        const VpnConfig(
+          id: '4',
+          subscriptionId: 's',
+          name: 'Untested',
+          protocol: VpnProtocol.vless,
+          server: '4.4.4.4',
+          port: 443,
+          rawUri: 'vless://4',
+        ),
+      ];
+
+      expect(SpeedTestService.filterConfigs(list, SpeedTestFilter.all).length, 4);
+      expect(
+        SpeedTestService.filterConfigs(list, SpeedTestFilter.goodPing)
+            .map((e) => e.id)
+            .toList(),
+        ['1'],
+      );
+      expect(
+        SpeedTestService.filterConfigs(list, SpeedTestFilter.allPinged)
+            .map((e) => e.id)
+            .toList(),
+        ['1', '2'],
+      );
+
+      final speedCfg = SingBoxConfigBuilder.buildBatchSpeedTestConfig(
+        configs: list,
+        settings: const AppSettings(),
+        proxyPort: 19205,
+        apiPort: 19206,
+      );
+      expect(speedCfg.configIdToTag['1'], 's_0');
+      expect(speedCfg.configJson, contains('speed-select'));
+      expect(speedCfg.configJson, contains('19205'));
     });
   });
 
@@ -210,6 +281,8 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
 
     expect(find.text('ArsinFreeNet'), findsWidgets);
     expect(find.text('متصل نیست'), findsOneWidget);
+    expect(find.text('اتصال به سریع‌ترین'), findsOneWidget);
+    expect(find.text('یافتن بهترین کانفیگ‌ها'), findsOneWidget);
 
     await tester.runAsync(() => controller.toggleLanguage());
     await tester.pump(const Duration(milliseconds: 150));

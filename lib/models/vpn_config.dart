@@ -91,6 +91,9 @@ class VpnConfig {
   final String? countryFlag;
   final Map<String, dynamic> params;
   final int? pingMs; // null = untested, -1 = timeout/failed, >=0 = ms
+  final double? downloadMbps; // null = untested, -1 = failed, >=0 = Mbps
+  final double? uploadMbps; // null = untested, -1 = failed, >=0 = Mbps
+  final bool? isVerifiedWorking;
   final bool isFavorite;
 
   const VpnConfig({
@@ -106,8 +109,17 @@ class VpnConfig {
     this.countryFlag,
     this.params = const {},
     this.pingMs,
+    this.downloadMbps,
+    this.uploadMbps,
+    this.isVerifiedWorking,
     this.isFavorite = false,
   });
+
+  bool get hasGoodPing => pingMs != null && pingMs! > 0 && pingMs! <= 600;
+  bool get hasAnyPing => pingMs != null && pingMs! > 0;
+  bool get hasSpeedResult =>
+      (downloadMbps != null && downloadMbps! >= 0) ||
+      (uploadMbps != null && uploadMbps! >= 0);
 
   VpnConfig copyWith({
     String? id,
@@ -123,6 +135,10 @@ class VpnConfig {
     Map<String, dynamic>? params,
     int? pingMs,
     bool clearPing = false,
+    double? downloadMbps,
+    double? uploadMbps,
+    bool? isVerifiedWorking,
+    bool clearSpeed = false,
     bool? isFavorite,
   }) {
     return VpnConfig(
@@ -138,6 +154,10 @@ class VpnConfig {
       countryFlag: countryFlag ?? this.countryFlag,
       params: params ?? this.params,
       pingMs: clearPing ? null : (pingMs ?? this.pingMs),
+      downloadMbps: clearSpeed ? null : (downloadMbps ?? this.downloadMbps),
+      uploadMbps: clearSpeed ? null : (uploadMbps ?? this.uploadMbps),
+      isVerifiedWorking:
+          clearSpeed ? null : (isVerifiedWorking ?? this.isVerifiedWorking),
       isFavorite: isFavorite ?? this.isFavorite,
     );
   }
@@ -155,6 +175,9 @@ class VpnConfig {
         'countryFlag': countryFlag,
         'params': params,
         'pingMs': pingMs,
+        'downloadMbps': downloadMbps,
+        'uploadMbps': uploadMbps,
+        'isVerifiedWorking': isVerifiedWorking,
         'isFavorite': isFavorite,
       };
 
@@ -171,6 +194,9 @@ class VpnConfig {
         countryFlag: json['countryFlag'] as String?,
         params: (json['params'] as Map?)?.cast<String, dynamic>() ?? const {},
         pingMs: (json['pingMs'] as num?)?.toInt(),
+        downloadMbps: (json['downloadMbps'] as num?)?.toDouble(),
+        uploadMbps: (json['uploadMbps'] as num?)?.toDouble(),
+        isVerifiedWorking: json['isVerifiedWorking'] as bool?,
         isFavorite: json['isFavorite'] as bool? ?? false,
       );
 }

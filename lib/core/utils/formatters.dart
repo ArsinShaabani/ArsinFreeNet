@@ -34,6 +34,16 @@ class Formatters {
     return persian ? toPersianDigits(text) : text;
   }
 
+  static String formatMbps(double? mbps, {bool persian = false}) {
+    if (mbps == null) return '--';
+    if (mbps < 0) return persian ? 'خطا' : 'Fail';
+    final formatted = mbps >= 100
+        ? mbps.toStringAsFixed(0)
+        : (mbps >= 10 ? mbps.toStringAsFixed(1) : mbps.toStringAsFixed(2));
+    final text = '$formatted Mbps';
+    return persian ? toPersianDigits(text) : text;
+  }
+
   static String toPersianDigits(String input) {
     const en = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
     const fa = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];

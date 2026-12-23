@@ -2,8 +2,8 @@ class AppConstants {
   AppConstants._();
 
   static const String appName = 'ArsinFreeNet';
-  static const String appVersion = '1.2.0';
-  static const int appBuildNumber = 3;
+  static const String appVersion = '1.3.0';
+  static const int appBuildNumber = 4;
 
   // Project GitHub repository for self-upgrade & community links
   static const String githubOwner = 'ArsinShaabani';
@@ -37,6 +37,8 @@ class AppConstants {
   static const int defaultMixedPort = 12334;
   static const int defaultClashApiPort = 19090;
   static const int defaultPingTestApiPort = 19199;
+  static const int defaultSpeedTestProxyPort = 19205;
+  static const int defaultSpeedTestApiPort = 19206;
   static const String defaultTestUrl =
       'http://captive.apple.com/hotspot-detect.html';
   static const String defaultRemoteDns = 'tcp://8.8.8.8';

@@ -54,36 +54,20 @@ class HomePage extends StatelessWidget {
           appBar: AppBar(
             title: Row(
               children: [
-                Container(
-                  width: 34,
+                SizedBox(
+                  width: 38,
                   height: 34,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: AppTheme.persianGold.withValues(alpha: 0.45),
-                      width: 1.1,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppTheme.connectedEmerald.withValues(alpha: 0.25),
-                        blurRadius: 10,
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(9),
-                    child: Image.asset(
-                      'assets/images/app_icon.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const Icon(
-                        Icons.shield_rounded,
-                        color: AppTheme.connectedEmerald,
-                        size: 20,
-                      ),
+                  child: Image.asset(
+                    'assets/images/app_icon.png',
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => const Icon(
+                      Icons.shield_rounded,
+                      color: AppTheme.connectedEmerald,
+                      size: 24,
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 const Flexible(
                   child: Text(
                     'ArsinFreeNet',
@@ -430,6 +414,151 @@ class HomePage extends StatelessWidget {
                 ),
               ),
             ],
+            if (controller.isAnyScanRunning) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppTheme.primaryIndigo.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: AppTheme.primaryIndigo.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            controller.speedTestStatus ??
+                                (controller.isBatchPinging
+                                    ? '${s.testingPing} (${controller.pingCompleted}/${controller.pingTotal})'
+                                    : s.findingBest),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: AppTheme.dangerRose,
+                          ),
+                          onPressed: controller.cancelSpeedTest,
+                          child: Text(isFa ? 'توقف' : 'Stop'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: controller.isBatchPinging
+                            ? (controller.pingTotal > 0
+                                ? controller.pingCompleted / controller.pingTotal
+                                : null)
+                            : (controller.speedTotal > 0
+                                ? controller.speedCompleted /
+                                    controller.speedTotal
+                                : null),
+                        minHeight: 4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            // Quick Smart Actions directly on Home: Connect Fastest + Find Best Working
+            Row(
+              children: [
+                Expanded(
+                  child: TvFocusCard(
+                    color: AppTheme.connectedEmerald.withValues(alpha: 0.16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: controller.isAnyScanRunning
+                        ? null
+                        : () => controller.connectFastestGlobal(),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.bolt_rounded,
+                          size: 18,
+                          color: AppTheme.connectedEmerald,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            s.connectFastest,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TvFocusCard(
+                    color: AppTheme.persianGold.withValues(alpha: 0.16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: controller.isAnyScanRunning
+                        ? null
+                        : () => controller.findBestWorkingConfigs(
+                              autoConnect: true,
+                            ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 17,
+                          color: AppTheme.persianGold,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            s.findBestWorking,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
             if (controller.lastError != null) ...[
               const SizedBox(height: 12),
               Container(
@@ -513,6 +642,36 @@ class HomePage extends StatelessWidget {
                     ),
               ),
               const Spacer(),
+              // Instant Download & Upload Speed Test button on Home
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: (cfg == null || controller.isAnyScanRunning)
+                    ? null
+                    : controller.speedTestActiveServer,
+                icon: controller.isSpeedTesting &&
+                        controller.speedTestingConfigId == cfg?.id
+                    ? const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(
+                        Icons.speed_rounded,
+                        size: 16,
+                        color: AppTheme.persianGold,
+                      ),
+                label: Text(
+                  s.speedTest,
+                  style: const TextStyle(
+                    color: AppTheme.persianGold,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
               // Instant Ping Check button on Home
               TextButton.icon(
                 style: TextButton.styleFrom(
@@ -577,6 +736,53 @@ class HomePage extends StatelessWidget {
                             .bodySmall
                             ?.copyWith(fontSize: 12),
                       ),
+                      if (cfg.hasSpeedResult) ...[
+                        const SizedBox(height: 5),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            if (cfg.isVerifiedWorking == true)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.connectedEmerald
+                                      .withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '✓ ${s.verifiedWorking}',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.connectedEmerald,
+                                  ),
+                                ),
+                              ),
+                            Text(
+                              '↓ ${Formatters.formatMbps(cfg.downloadMbps, persian: isFa)}',
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.connectedEmerald,
+                              ),
+                            ),
+                            Text(
+                              '↑ ${Formatters.formatMbps(cfg.uploadMbps, persian: isFa)}',
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.warningAmber,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),

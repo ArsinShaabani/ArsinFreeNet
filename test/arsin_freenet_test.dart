@@ -202,7 +202,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       final outbounds = map['outbounds'] as List<dynamic>;
       final proxy = outbounds.first as Map<String, dynamic>;
       expect(proxy['type'], 'vless');
-      expect(proxy['tcp_keep_alive'], '30s');
+      expect(proxy['tcp_keep_alive'], '25s');
       expect((proxy['tls'] as Map)['fragment'], isTrue);
 
       // Verify batch URL-test ping config builder & defaults

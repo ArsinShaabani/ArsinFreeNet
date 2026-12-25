@@ -2,6 +2,8 @@ import '../core/constants/app_constants.dart';
 
 enum ServiceMode { vpn, systemProxy, proxyOnly }
 
+enum AppUiMode { unselected, simple, advanced }
+
 enum RegionPreset { iran, russia, china, global }
 
 enum AppThemeOption { dark, amoled, light, system }
@@ -29,6 +31,8 @@ extension DnsDomainStrategyExt on DnsDomainStrategy {
 
 class AppSettings {
   final String languageCode; // 'fa' or 'en'
+  final AppUiMode uiMode;
+  final bool rememberModeOnStart;
   final AppThemeOption themeMode;
   final RegionPreset region;
   final ServiceMode serviceMode;
@@ -105,6 +109,8 @@ class AppSettings {
 
   const AppSettings({
     this.languageCode = 'fa',
+    this.uiMode = AppUiMode.unselected,
+    this.rememberModeOnStart = false,
     this.themeMode = AppThemeOption.dark,
     this.region = RegionPreset.iran,
     this.serviceMode = ServiceMode.vpn,
@@ -166,6 +172,8 @@ class AppSettings {
 
   AppSettings copyWith({
     String? languageCode,
+    AppUiMode? uiMode,
+    bool? rememberModeOnStart,
     AppThemeOption? themeMode,
     RegionPreset? region,
     ServiceMode? serviceMode,
@@ -224,6 +232,8 @@ class AppSettings {
   }) {
     return AppSettings(
       languageCode: languageCode ?? this.languageCode,
+      uiMode: uiMode ?? this.uiMode,
+      rememberModeOnStart: rememberModeOnStart ?? this.rememberModeOnStart,
       themeMode: themeMode ?? this.themeMode,
       region: region ?? this.region,
       serviceMode: serviceMode ?? this.serviceMode,
@@ -287,6 +297,8 @@ class AppSettings {
 
   Map<String, dynamic> toJson() => {
         'languageCode': languageCode,
+        'uiMode': uiMode.name,
+        'rememberModeOnStart': rememberModeOnStart,
         'themeMode': themeMode.name,
         'region': region.name,
         'serviceMode': serviceMode.name,
@@ -355,6 +367,12 @@ class AppSettings {
 
     return AppSettings(
       languageCode: json['languageCode'] as String? ?? 'fa',
+      uiMode: enumByName(
+        AppUiMode.values,
+        json['uiMode'] as String?,
+        AppUiMode.unselected,
+      ),
+      rememberModeOnStart: json['rememberModeOnStart'] as bool? ?? false,
       themeMode: enumByName(
         AppThemeOption.values,
         json['themeMode'] as String?,

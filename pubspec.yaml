@@ -1,7 +1,7 @@
 name: arsin_freenet
 description: ArsinFreeNet - Free, open-source, bilingual (FA/EN) universal VPN client for Windows, Android & Android TV.
 publish_to: 'none'
-version: 1.4.0+5
+version: 1.5.0+6
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

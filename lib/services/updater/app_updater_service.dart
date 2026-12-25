@@ -239,7 +239,8 @@ class AppUpdaterService {
     return outFile;
   }
 
-  /// Launches the OS installer for the downloaded update file.
+  /// Launches the OS installer for the downloaded update file and closes the
+  /// running app completely so Windows & Android upgrades never fail on locked files.
   Future<InstallOutcome> installDownloadedUpdate(File file) async {
     if (Platform.isAndroid) {
       try {
@@ -250,9 +251,16 @@ class AppUpdaterService {
         if (status == 'permission_required') {
           return InstallOutcome.permissionRequired;
         }
-        return status == 'launched'
-            ? InstallOutcome.launchedInstaller
-            : InstallOutcome.failed;
+        if (status == 'launched') {
+          // Close the running app cleanly so Android PackageInstaller upgrades seamlessly
+          Future<void>.delayed(const Duration(milliseconds: 450), () async {
+            try {
+              await _channel.invokeMethod<void>('exitApp');
+            } catch (_) {}
+          });
+          return InstallOutcome.launchedInstaller;
+        }
+        return InstallOutcome.failed;
       } catch (_) {
         return InstallOutcome.failed;
       }
@@ -268,13 +276,19 @@ class AppUpdaterService {
   Future<InstallOutcome> _installWindowsUpdate(File downloadedFile) async {
     final lower = downloadedFile.path.toLowerCase();
     if (lower.endsWith('.exe')) {
-      // Launch real Inno Setup Windows installer smoothly & exit so files upgrade in place!
+      // Launch real Inno Setup Windows installer with force-close & exit immediately
       await Process.start(
         downloadedFile.path,
-        const ['/SILENT', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS'],
+        const [
+          '/SILENT',
+          '/CLOSEAPPLICATIONS',
+          '/FORCECLOSEAPPLICATIONS',
+          '/RESTARTAPPLICATIONS',
+          '/NORESTART',
+        ],
         mode: ProcessStartMode.detached,
       );
-      Future<void>.delayed(const Duration(milliseconds: 500), () => exit(0));
+      Future<void>.delayed(const Duration(milliseconds: 350), () => exit(0));
       return InstallOutcome.launchedInstaller;
     }
 

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,12 +18,13 @@ Future<void> main() async {
   await controller.initialize();
   if (!kIsWeb && Platform.isWindows) {
     _windowsTrayService = WindowsTrayService(controller);
+    controller.onBeforeProcessExit = () => _windowsTrayService!.destroyTrayOnly();
     await _windowsTrayService!.initialize();
   }
   runApp(ArsinFreeNetApp(controller: controller));
 }
 
-class ArsinFreeNetApp extends StatelessWidget {
+class ArsinFreeNetApp extends StatefulWidget {
   final AppController controller;
   final bool checkUpdateOnStart;
 
@@ -33,7 +35,33 @@ class ArsinFreeNetApp extends StatelessWidget {
   });
 
   @override
+  State<ArsinFreeNetApp> createState() => _ArsinFreeNetAppState();
+}
+
+class _ArsinFreeNetAppState extends State<ArsinFreeNetApp> {
+  AppLifecycleListener? _lifecycleListener;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycleListener = AppLifecycleListener(
+      onExitRequested: () async {
+        // Guaranteed cleanup on Windows/OS exit: disconnect VPN, restore Internet Proxy, kill sing-box!
+        await widget.controller.shutdownCleanly();
+        return AppExitResponse.exit;
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
@@ -72,7 +100,7 @@ class ArsinFreeNetApp extends StatelessWidget {
             },
             home: MainShell(
               controller: controller,
-              checkUpdateOnStart: checkUpdateOnStart,
+              checkUpdateOnStart: widget.checkUpdateOnStart,
             ),
           ),
         );

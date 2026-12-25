@@ -146,11 +146,22 @@ class WindowsTrayService with TrayListener, WindowListener {
     } catch (_) {}
   }
 
+  Future<void> destroyTrayOnly() async {
+    if (!_initialized) return;
+    _isExiting = true;
+    try {
+      await trayManager.destroy();
+    } catch (_) {}
+    try {
+      await windowManager.setPreventClose(false);
+    } catch (_) {}
+  }
+
   Future<void> exitApplication() async {
     if (_isExiting) return;
     _isExiting = true;
     try {
-      await controller.disconnect();
+      await controller.shutdownCleanly();
     } catch (_) {}
     try {
       await trayManager.destroy();

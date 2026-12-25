@@ -73,6 +73,23 @@ class AppController extends ChangeNotifier {
   bool _isIgnoringBatteryOpt = true;
   DateTime _lastAndroidNotifUpdate = DateTime.fromMillisecondsSinceEpoch(0);
 
+  // UI Mode (Mode Selection -> Simple Mode vs Advanced Mode)
+  AppUiMode _activeUiMode = AppUiMode.unselected;
+
+  // Simple Mode Smart Top-10 Operator Engine (MCI / MTN / Custom)
+  OperatorCategory? _simpleOperator;
+  bool _isSimpleSearching = false;
+  bool _cancelSimpleSearchFlag = false;
+  double _simpleSearchProgress = 0.0;
+  String _simpleSearchStage = '';
+  bool _simpleNeedsSubRefresh = false;
+  String? _simpleStatusNote;
+  final Map<OperatorCategory, List<VpnConfig>> _simpleTopPools = {};
+  final Map<OperatorCategory, int> _simplePoolIndex = {};
+
+  /// Optional callback invoked before process exit (e.g. destroy Windows Tray icon).
+  Future<void> Function()? onBeforeProcessExit;
+
   // Logs & Platform
   final List<String> _logs = [];
   bool _isAndroidTv = false;
@@ -134,6 +151,16 @@ class AppController extends ChangeNotifier {
   String? get speedTestStatus => _speedTestStatus;
   String? get speedTestingConfigId => _speedTestingConfigId;
   bool get isIgnoringBatteryOptimizations => _isIgnoringBatteryOpt;
+  AppUiMode get activeUiMode => _activeUiMode;
+  OperatorCategory? get simpleOperator => _simpleOperator;
+  bool get isSimpleSearching => _isSimpleSearching;
+  double get simpleSearchProgress => _simpleSearchProgress;
+  String get simpleSearchStage => _simpleSearchStage;
+  bool get simpleNeedsSubRefresh => _simpleNeedsSubRefresh;
+  String? get simpleStatusNote => _simpleStatusNote;
+  List<VpnConfig> simplePoolFor(OperatorCategory op) =>
+      List.unmodifiable(_simpleTopPools[op] ?? const []);
+  int simpleCurrentIndexFor(OperatorCategory op) => _simplePoolIndex[op] ?? 0;
   List<String> get logs => List.unmodifiable(_logs);
   AppUpdateInfo? get updateInfo => _updateInfo;
   bool get isCheckingUpdate => _isCheckingUpdate;
@@ -251,6 +278,18 @@ class AppController extends ChangeNotifier {
       }
     }
 
+    if (!kIsWeb && Platform.isWindows) {
+      // Recover cleanly if a previous crash/reboot left proxy or sing-box.exe behind
+      await _vpnEngine.forceCleanupWindows();
+    }
+
+    if (_settings.rememberModeOnStart &&
+        _settings.uiMode != AppUiMode.unselected) {
+      _activeUiMode = _settings.uiMode;
+    } else {
+      _activeUiMode = AppUiMode.unselected;
+    }
+
     _logSub = _vpnEngine.logStream.listen(_appendLog);
     _trafficSub = _vpnEngine.trafficStream.listen(_onTrafficSnapshot);
     _exitSub = _vpnEngine.unexpectedExitStream.listen((reason) {
@@ -353,6 +392,402 @@ class AppController extends ChangeNotifier {
         (prevLanEnabled != updated.enableLanShare ||
             prevLanPort != updated.lanSharePort)) {
       await connect(selectedConfig!);
+    }
+  }
+
+  Future<void> chooseUiMode(
+    AppUiMode mode, {
+    bool? remember,
+  }) async {
+    _activeUiMode = mode;
+    final nextRemember = remember ?? _settings.rememberModeOnStart;
+    await updateSettings(
+      _settings.copyWith(
+        uiMode: mode,
+        rememberModeOnStart: nextRemember,
+      ),
+    );
+  }
+
+  void openModeSelection() {
+    _activeUiMode = AppUiMode.unselected;
+    notifyListeners();
+  }
+
+  void selectSimpleOperator(OperatorCategory? op) {
+    _simpleOperator = op;
+    _simpleNeedsSubRefresh = false;
+    _simpleStatusNote = null;
+    notifyListeners();
+  }
+
+  void cancelSimpleSearch() {
+    _cancelSimpleSearchFlag = true;
+    _cancelBatchPing = true;
+    _cancelSpeedTest = true;
+  }
+
+  /// Simple Mode Smart Operator Flow (identical full automation for MTN Irancell & MCI Hamrah-e Aval):
+  /// 1) Fetches ALL subscriptions under the chosen operator (`mtn` or `mci`).
+  /// 2) Pings ALL configs and keeps only reachable ones (`pingMs > 0`), sorted fastest first.
+  /// 3) Runs real Download & Upload speed tests and STOPS IMMEDIATELY once 10 best working
+  ///    configs are collected!
+  /// 4) Auto-connects to #1 and verifies live tunnel health; if broken, automatically
+  ///    fails over #2 -> #3 -> ... -> #10. If none work, prompts user to refresh operator subs!
+  Future<void> startSimpleOperatorFlow(
+    OperatorCategory operator, {
+    bool forceRefresh = false,
+  }) async {
+    if (operator == OperatorCategory.custom || _isSimpleSearching) return;
+
+    final isFa = _settings.isPersian;
+    final opName = operator == OperatorCategory.mtn
+        ? (isFa ? 'ایرانسل' : 'Irancell')
+        : (isFa ? 'همراه اول' : 'Hamrah-e Aval');
+
+    _simpleOperator = operator;
+    _isSimpleSearching = true;
+    _cancelSimpleSearchFlag = false;
+    _cancelBatchPing = false;
+    _cancelSpeedTest = false;
+    _simpleNeedsSubRefresh = false;
+    _simpleStatusNote = null;
+    _lastError = null;
+    _simpleSearchProgress = 0.05;
+    _simpleSearchStage = isFa
+        ? 'در حال دریافت ساب‌های رایگان $opName...'
+        : 'Fetching free $opName subscriptions...';
+    notifyListeners();
+
+    try {
+      // Disconnect any active tunnel before scanning so pings/speeds measure direct ISP
+      if (isConnected || isConnecting) {
+        await disconnect();
+      }
+
+      // Phase 1: Fetch all operator subscription files
+      final catalog = await _catalogService.fetchCatalog(
+        owner: _settings.catalogOwner,
+        repo: _settings.catalogRepo,
+        branch: _settings.catalogBranch,
+      );
+      _catalogItems = catalog.items;
+      _catalogRepoPushedAt = catalog.latestPushedAt;
+
+      final opCatalogItems = catalog.items
+          .where((e) => e.operatorCategory == operator)
+          .toList();
+
+      if (opCatalogItems.isEmpty) {
+        _simpleNeedsSubRefresh = true;
+        _simpleStatusNote = isFa
+            ? 'لیست ساب‌های $opName در دسترس نبود. لطفاً دوباره بروزرسانی کنید.'
+            : 'Could not load $opName subscriptions. Please refresh.';
+        return;
+      }
+
+      final allOperatorConfigs = <VpnConfig>[];
+      final seenUris = <String>{};
+      final subId = 'simple_${operator.name}';
+
+      for (var i = 0; i < opCatalogItems.length; i++) {
+        if (_cancelSimpleSearchFlag) return;
+        final item = opCatalogItems[i];
+        _simpleSearchProgress = 0.06 + (0.14 * ((i + 1) / opCatalogItems.length));
+        _simpleSearchStage = isFa
+            ? 'دریافت اشتراک ${Formatters.toPersianDigits('${i + 1}')} از ${Formatters.toPersianDigits('${opCatalogItems.length}')} ($opName)...'
+            : 'Loading sub ${i + 1}/${opCatalogItems.length} ($opName)...';
+        notifyListeners();
+
+        try {
+          final body = await _catalogService.fetchSubscriptionContent(item.mirrorUrl);
+          final parsed = VpnUriParser.parseSubscriptionBody(
+            body,
+            subscriptionId: subId,
+            maxConfigs: 100,
+          );
+          for (final cfg in parsed) {
+            if (seenUris.add(cfg.rawUri)) {
+              allOperatorConfigs.add(cfg);
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (_cancelSimpleSearchFlag) return;
+      if (allOperatorConfigs.isEmpty) {
+        _simpleNeedsSubRefresh = true;
+        _simpleStatusNote = isFa
+            ? 'کانفیگی برای $opName دریافت نشد. لطفاً ساب‌های $opName را بروزرسانی کنید.'
+            : 'No configs found for $opName. Please refresh subscriptions.';
+        return;
+      }
+
+      // Phase 2: Real sing-box URL-test Ping across ALL operator configs
+      _simpleSearchProgress = 0.22;
+      _simpleSearchStage = isFa
+          ? 'تست پینگ ${Formatters.toPersianDigits('${allOperatorConfigs.length}')} کانفیگ $opName...'
+          : 'Pinging ${allOperatorConfigs.length} $opName configs...';
+      notifyListeners();
+
+      final pingMap = await PingService.pingAllReal(
+        configs: allOperatorConfigs,
+        settings: _settings,
+        engine: _vpnEngine,
+        isCancelled: () => _cancelSimpleSearchFlag,
+        onResult: (_, __, completed, total) {
+          _simpleSearchProgress = 0.22 + (0.33 * (completed / total));
+          if (completed % 4 == 0 || completed == total) {
+            _simpleSearchStage = isFa
+                ? 'تست پینگ $opName (${Formatters.toPersianDigits('$completed')}/${Formatters.toPersianDigits('$total')})...'
+                : 'Pinging $opName ($completed/$total)...';
+            notifyListeners();
+          }
+        },
+      );
+
+      if (_cancelSimpleSearchFlag) return;
+
+      // Keep ONLY configs that returned a real valid ping (> 0ms), sorted fastest first!
+      final pingedConfigs = <VpnConfig>[];
+      for (final cfg in allOperatorConfigs) {
+        final ms = pingMap[cfg.id] ?? -1;
+        if (ms > 0) {
+          pingedConfigs.add(cfg.copyWith(pingMs: ms));
+        }
+      }
+      pingedConfigs.sort((a, b) => (a.pingMs ?? 99999).compareTo(b.pingMs ?? 99999));
+
+      if (pingedConfigs.isEmpty) {
+        _simpleTopPools[operator] = const [];
+        _simplePoolIndex[operator] = 0;
+        _simpleNeedsSubRefresh = true;
+        _simpleStatusNote = isFa
+            ? 'هیچ کانفیگ پینگ‌دهنده‌ای برای $opName پیدا نشد. لطفاً ساب‌های $opName را بروزرسانی کنید.'
+            : 'No responsive $opName configs found. Please refresh $opName subscriptions.';
+        return;
+      }
+
+      // Phase 3: Real Download & Upload Speed Tests — STOP IMMEDIATELY once 10 best found!
+      const targetTopCount = 10;
+      final verifiedTop = <VpnConfig>[];
+      var stopEarly = false;
+
+      _simpleSearchProgress = 0.56;
+      _simpleSearchStage = isFa
+          ? 'تست سرعت کانفیگ‌های سالم $opName (۰ از ۱۰)...'
+          : 'Speed-testing reachable $opName configs (0/10)...';
+      notifyListeners();
+
+      await SpeedTestService.testBatch(
+        configs: pingedConfigs,
+        settings: _settings,
+        engine: _vpnEngine,
+        isCancelled: () => _cancelSimpleSearchFlag || stopEarly,
+        onResult: (res, cfg, completed, total) {
+          if (res.isWorking) {
+            verifiedTop.add(
+              cfg.copyWith(
+                downloadMbps: res.downloadMbps,
+                uploadMbps: res.uploadMbps,
+                isVerifiedWorking: true,
+              ),
+            );
+            if (verifiedTop.length >= targetTopCount) {
+              stopEarly = true;
+            }
+          }
+          final foundFraction = (verifiedTop.length / targetTopCount).clamp(0.0, 1.0);
+          final scanFraction = (completed / total).clamp(0.0, 1.0);
+          _simpleSearchProgress =
+              0.56 + (0.32 * (foundFraction > scanFraction ? foundFraction : scanFraction));
+          _simpleSearchStage = isFa
+              ? 'یافتن ۱۰ کانفیگ برتر $opName (${Formatters.toPersianDigits('${verifiedTop.length}')} از ۱۰ تأیید شد)...'
+              : 'Finding top 10 $opName configs (${verifiedTop.length}/10 verified)...';
+          notifyListeners();
+        },
+      );
+
+      if (_cancelSimpleSearchFlag) return;
+
+      // Sort verified top configs by throughput + ping
+      verifiedTop.sort((a, b) {
+        final aScore = (a.downloadMbps ?? 0) * 0.75 + (a.uploadMbps ?? 0) * 0.25;
+        final bScore = (b.downloadMbps ?? 0) * 0.75 + (b.uploadMbps ?? 0) * 0.25;
+        final cmp = bScore.compareTo(aScore);
+        if (cmp != 0) return cmp;
+        return (a.pingMs ?? 99999).compareTo(b.pingMs ?? 99999);
+      });
+
+      final topList = verifiedTop.take(targetTopCount).toList();
+      _simpleTopPools[operator] = topList;
+      _simplePoolIndex[operator] = 0;
+
+      if (topList.isEmpty) {
+        _simpleNeedsSubRefresh = true;
+        _simpleStatusNote = isFa
+            ? 'هیچ کانفیگ سالمی با اینترنت فعال برای $opName پیدا نشد. لطفاً روی «بروزرسانی ساب‌های $opName» کلیک کنید.'
+            : 'No working $opName server with real throughput found. Please tap Refresh $opName Subscriptions.';
+        return;
+      }
+
+      // Save top pool into in-memory configs so selectedConfig works seamlessly everywhere
+      _configsBySub[subId] = topList;
+
+      // Phase 4: Auto-connect starting from #1 with smart automatic failover up to #10!
+      await _connectSimplePoolFromIndex(operator, startIndex: 0);
+    } catch (e) {
+      _simpleNeedsSubRefresh = true;
+      _simpleStatusNote = e.toString().replaceFirst('Exception: ', '');
+    } finally {
+      _isSimpleSearching = false;
+      notifyListeners();
+    }
+  }
+
+  /// Attempts to connect sequentially from [startIndex] through the end of the
+  /// operator's verified Top-10 pool. If a server fails or fails live health check,
+  /// automatically moves to the next server; if all fail, prompts sub refresh!
+  Future<bool> _connectSimplePoolFromIndex(
+    OperatorCategory operator, {
+    required int startIndex,
+  }) async {
+    final pool = _simpleTopPools[operator] ?? const [];
+    final isFa = _settings.isPersian;
+    final opName = operator == OperatorCategory.mtn
+        ? (isFa ? 'ایرانسل' : 'Irancell')
+        : (isFa ? 'همراه اول' : 'Hamrah-e Aval');
+
+    if (pool.isEmpty || startIndex >= pool.length) {
+      _simpleNeedsSubRefresh = true;
+      _simpleStatusNote = isFa
+          ? 'هیچ سرور سالمی در لیست باقی نماند. لطفاً روی «بروزرسانی ساب‌های $opName» کلیک کنید.'
+          : 'No working servers left in list. Please tap Refresh $opName Subscriptions.';
+      notifyListeners();
+      return false;
+    }
+
+    for (var i = startIndex; i < pool.length; i++) {
+      if (_cancelSimpleSearchFlag) return false;
+
+      final candidate = pool[i];
+      _simplePoolIndex[operator] = i;
+      _simpleSearchProgress = 0.88 + (0.12 * ((i + 1) / pool.length));
+      _simpleSearchStage = isFa
+          ? 'اتصال و بررسی سلامت سرور ${Formatters.toPersianDigits('${i + 1}')} از ${Formatters.toPersianDigits('${pool.length}')} ($opName)...'
+          : 'Connecting & verifying server ${i + 1}/${pool.length} ($opName)...';
+      _simpleStatusNote = _simpleSearchStage;
+      notifyListeners();
+
+      await connect(candidate);
+
+      if (isConnected) {
+        // Verify live tunnel actually answers HTTP through sing-box
+        final liveMs = await PingService.clashApiUrlTest(
+          clashApiPort: _settings.clashApiPort,
+          testUrl: _settings.connectionTestUrl,
+          timeoutMs: 4500,
+          warmSample: false,
+        );
+        if (liveMs > 0) {
+          _activeServerPing = liveMs;
+          _simpleNeedsSubRefresh = false;
+          _simpleStatusNote = isFa
+              ? 'متصل به سرور برتر ${Formatters.toPersianDigits('${i + 1}')} از ${Formatters.toPersianDigits('${pool.length}')} ($opName)'
+              : 'Connected to Top Server #${i + 1}/${pool.length} ($opName)';
+          notifyListeners();
+          return true;
+        }
+        _appendLog(
+          'SimpleMode: Top #${i + 1} (${candidate.name}) connected but failed live check — trying next',
+        );
+        await disconnect();
+      }
+    }
+
+    // Reached end of Top-10 list (or fewer) with zero working servers -> ask user to refresh!
+    _simpleNeedsSubRefresh = true;
+    _simpleStatusNote = isFa
+        ? 'تمامی سرورهای برتر $opName بررسی شدند اما اتصال پایدار برقرار نشد. لطفاً روی «بروزرسانی ساب‌های $opName» کلیک کنید.'
+        : 'Checked all top $opName servers with no working connection. Please tap Refresh $opName Subscriptions.';
+    notifyListeners();
+    return false;
+  }
+
+  /// User-initiated "تغییر سرور / Change Server" in Simple Mode:
+  /// Automatically switches to the next best verified server in the Top-10 pool
+  /// (or next server in Personal Subscription if custom mode is active).
+  Future<void> switchSimpleToNextServer() async {
+    if (_isSimpleSearching) return;
+    final op = _simpleOperator;
+
+    if (op == OperatorCategory.mci || op == OperatorCategory.mtn) {
+      final pool = _simpleTopPools[op!] ?? const [];
+      if (pool.isEmpty) {
+        await startSimpleOperatorFlow(op, forceRefresh: true);
+        return;
+      }
+      final current = _simplePoolIndex[op] ?? 0;
+      final nextIdx = current + 1;
+
+      _isSimpleSearching = true;
+      _cancelSimpleSearchFlag = false;
+      _simpleNeedsSubRefresh = false;
+      notifyListeners();
+      try {
+        if (nextIdx < pool.length) {
+          await _connectSimplePoolFromIndex(op, startIndex: nextIdx);
+        } else {
+          // Wrap once to #1 if user cycled past #10 manually, or prompt refresh if none work
+          await _connectSimplePoolFromIndex(op, startIndex: 0);
+        }
+      } finally {
+        _isSimpleSearching = false;
+        notifyListeners();
+      }
+      return;
+    }
+
+    // Personal Subscription (Custom) Change Server
+    final customSubs = _subscriptions
+        .where((s) => s.operatorCategory == OperatorCategory.custom)
+        .toList();
+    if (customSubs.isEmpty) return;
+    final allCustom = <VpnConfig>[];
+    for (final s in customSubs) {
+      allCustom.addAll(_configsBySub[s.id] ?? const []);
+    }
+    if (allCustom.isEmpty) return;
+    final currId = selectedConfig?.id;
+    final idx = allCustom.indexWhere((c) => c.id == currId);
+    final next = allCustom[(idx + 1) % allCustom.length];
+    await connect(next);
+  }
+
+  /// Guaranteed clean teardown before exit or update:
+  /// stops scans, disconnects VPN, restores Windows Internet Proxy, kills sing-box.exe!
+  Future<void> shutdownCleanly() async {
+    cancelSimpleSearch();
+    cancelSpeedTest();
+    cancelBatchPing();
+    _stopTimers();
+
+    if (isConnected || isConnecting) {
+      try {
+        await disconnect();
+      } catch (_) {}
+    } else {
+      try {
+        await _vpnEngine.stop();
+      } catch (_) {}
+    }
+
+    try {
+      await _vpnEngine.stopPingTestCore();
+    } catch (_) {}
+
+    if (!kIsWeb && Platform.isWindows) {
+      await _vpnEngine.forceCleanupWindows();
     }
   }
 
@@ -1162,6 +1597,17 @@ class AppController extends ChangeNotifier {
         return;
       }
 
+      // In Simple Mode with an active operator Top-10 pool, advance smoothly to the next best server!
+      if (_activeUiMode == AppUiMode.simple &&
+          (_simpleOperator == OperatorCategory.mci ||
+              _simpleOperator == OperatorCategory.mtn)) {
+        final op = _simpleOperator!;
+        final nextIdx = (_simplePoolIndex[op] ?? 0) + 1;
+        await disconnect();
+        await _connectSimplePoolFromIndex(op, startIndex: nextIdx);
+        return;
+      }
+
       // Try failover to next lowest-ping server in same subscription
       final siblings = List<VpnConfig>.from(
         _configsBySub[current.subscriptionId] ?? const [],
@@ -1298,8 +1744,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<InstallOutcome> installDownloadedUpdate(File file) async {
-    if (isConnected) {
-      await disconnect();
+    await shutdownCleanly();
+    if (onBeforeProcessExit != null) {
+      try {
+        await onBeforeProcessExit!();
+      } catch (_) {}
     }
     return _updaterService.installDownloadedUpdate(file);
   }

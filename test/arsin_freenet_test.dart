@@ -333,7 +333,8 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
     });
   });
 
-  testWidgets('ArsinFreeNetApp renders bilingual UI and switches FA/EN',
+  testWidgets(
+      'ArsinFreeNetApp shows Mode Selection, Simple Mode (MCI/MTN/Personal), and Advanced Mode FA/EN',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final controller = AppController();
@@ -344,7 +345,21 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
     );
     await tester.pump(const Duration(milliseconds: 150));
 
+    // 1. Starts on Mode Selection Screen
     expect(find.text('ArsinFreeNet'), findsWidgets);
+    expect(find.text('حالت ساده'), findsOneWidget);
+    expect(find.text('حالت پیشرفته'), findsOneWidget);
+
+    // 2. Enter Simple Mode & verify 3 operator/sub choices
+    await tester.runAsync(() => controller.chooseUiMode(AppUiMode.simple));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('رایگان همراه اول'), findsOneWidget);
+    expect(find.text('رایگان ایرانسل'), findsOneWidget);
+    expect(find.text('ساب شخصی'), findsOneWidget);
+
+    // 3. Switch to Advanced Mode & verify FA/EN bilingual Home
+    await tester.runAsync(() => controller.chooseUiMode(AppUiMode.advanced));
+    await tester.pump(const Duration(milliseconds: 150));
     expect(find.text('متصل نیست'), findsOneWidget);
     expect(find.text('اتصال به سریع‌ترین'), findsOneWidget);
     expect(find.text('یافتن بهترین کانفیگ‌ها'), findsOneWidget);

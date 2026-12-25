@@ -105,6 +105,33 @@ class VpnEngine {
     } catch (_) {}
   }
 
+  Future<void> exitAndroidApp() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('exitApp');
+    } catch (_) {}
+  }
+
+  /// Guarantees Windows System Proxy is restored if it points to our local loopback
+  /// proxy AND terminates any orphaned `sing-box.exe` process so Windows networking
+  /// and other VPN apps are NEVER left broken after exit or crash.
+  Future<void> forceCleanupWindows({int? mixedPort}) async {
+    if (!Platform.isWindows) return;
+    await _restoreWindowsSystemProxy(forceCheckRegistry: true);
+    await _killAllWindowsSingBoxProcesses();
+  }
+
+  Future<void> _killAllWindowsSingBoxProcesses() async {
+    if (!Platform.isWindows) return;
+    try {
+      await Process.run(
+        'taskkill.exe',
+        const ['/F', '/IM', 'sing-box.exe', '/T'],
+        runInShell: false,
+      );
+    } catch (_) {}
+  }
+
   Future<void> updateAndroidNotificationSpeed(String text) async {
     if (!Platform.isAndroid || !_isRunning) return;
     try {
@@ -391,6 +418,9 @@ class VpnEngine {
       await workDir.create(recursive: true);
     }
 
+    // Ensure no stale sing-box.exe holds ports or TUN adapters from a prior crash
+    await _killAllWindowsSingBoxProcesses();
+
     var useTun = settings.serviceMode == ServiceMode.vpn;
     var startedOk = await _spawnWindowsSingBox(
       coreFile: coreFile,
@@ -665,7 +695,7 @@ class VpnEngine {
     _androidLogTimer = null;
 
     if (Platform.isWindows) {
-      await _restoreWindowsSystemProxy();
+      await _restoreWindowsSystemProxy(forceCheckRegistry: true);
       final proc = _windowsCoreProcess;
       _windowsCoreProcess = null;
       if (proc != null) {
@@ -680,7 +710,8 @@ class VpnEngine {
           );
         } catch (_) {}
       }
-      _emitLog('Disconnected Windows VPN core');
+      await _killAllWindowsSingBoxProcesses();
+      _emitLog('Disconnected Windows VPN core & restored Internet settings');
     } else if (Platform.isAndroid) {
       try {
         await _channel.invokeMethod<void>('stopVpn');
@@ -747,10 +778,30 @@ class VpnEngine {
     }
   }
 
-  Future<void> _restoreWindowsSystemProxy() async {
-    if (!Platform.isWindows || !_windowsProxyWasModified) return;
+  Future<void> _restoreWindowsSystemProxy({
+    bool forceCheckRegistry = false,
+  }) async {
+    if (!Platform.isWindows) return;
     const regKey =
         r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+
+    var shouldDisable = _windowsProxyWasModified;
+    if (!shouldDisable && forceCheckRegistry) {
+      try {
+        final query = await Process.run(
+          'reg',
+          const ['query', regKey, '/v', 'ProxyServer'],
+          runInShell: false,
+        );
+        final out = query.stdout.toString();
+        if (out.contains('127.0.0.1:')) {
+          shouldDisable = true;
+        }
+      } catch (_) {}
+    }
+
+    if (!shouldDisable) return;
+
     try {
       await Process.run('reg', [
         'add',

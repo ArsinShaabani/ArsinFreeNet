@@ -62,6 +62,18 @@ class MainActivity : FlutterActivity() {
                         moveTaskToBack(true)
                         result.success(true)
                     }
+                    "exitApp" -> {
+                        stopPingTestCore()
+                        try {
+                            val stopIntent = Intent(this, ArsinVpnService::class.java)
+                                .setAction(ArsinVpnService.ACTION_STOP)
+                            startService(stopIntent)
+                        } catch (_: Throwable) {}
+                        result.success(true)
+                        window.decorView.postDelayed({
+                            finishAffinity()
+                        }, 200)
+                    }
                     "updateNotificationSpeed" -> {
                         val text = call.argument<String>("text") ?: ""
                         if (ArsinVpnService.isServiceRunning.get() && text.isNotEmpty()) {
@@ -291,6 +303,16 @@ class MainActivity : FlutterActivity() {
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(settingsIntent)
                 return "permission_required"
+            }
+
+            // Ensure VPN & ping test cores are stopped before launching PackageInstaller
+            stopPingTestCore()
+            if (ArsinVpnService.isServiceRunning.get()) {
+                try {
+                    val stopIntent = Intent(this, ArsinVpnService::class.java)
+                        .setAction(ArsinVpnService.ACTION_STOP)
+                    startService(stopIntent)
+                } catch (_: Throwable) {}
             }
 
             val apkUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

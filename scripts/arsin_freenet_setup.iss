@@ -1,12 +1,12 @@
 #define MyAppName "ArsinFreeNet"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.4.0"
+  #define MyAppVersion "1.5.0"
 #endif
 #ifndef SourceDir
-  #define SourceDir "..\releases\v1.2.0\ArsinFreeNet-Windows"
+  #define SourceDir "..\releases\v1.5.0\ArsinFreeNet-Windows"
 #endif
 #ifndef OutputDir
-  #define OutputDir "..\releases\v1.2.0"
+  #define OutputDir "..\releases\v1.5.0"
 #endif
 
 [Setup]
@@ -29,6 +29,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=force
+CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -51,12 +52,38 @@ Filename: "{app}\arsin_freenet.exe"; Description: "Launch {#MyAppName}"; Flags: 
 Filename: "{app}\arsin_freenet.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [Code]
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+procedure CloseRunningArsinAndRestoreProxy();
 var
   ResultCode: Integer;
+  ProxyServer: String;
 begin
-  Exec('taskkill.exe', '/F /IM sing-box.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/F /IM arsin_freenet.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
+  // Restore Windows System Proxy if it currently points to ArsinFreeNet loopback
+  if RegQueryStringValue(HKEY_CURRENT_USER,
+    'Software\Microsoft\Windows\CurrentVersion\Internet Settings',
+    'ProxyServer', ProxyServer) then
+  begin
+    if Pos('127.0.0.1:', ProxyServer) = 1 then
+    begin
+      RegWriteDWordValue(HKEY_CURRENT_USER,
+        'Software\Microsoft\Windows\CurrentVersion\Internet Settings',
+        'ProxyEnable', 0);
+    end;
+  end;
+
+  // Force-close running sing-box core and ArsinFreeNet app so files upgrade cleanly
+  Exec('taskkill.exe', '/F /IM sing-box.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /IM arsin_freenet.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(750);
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  CloseRunningArsinAndRestoreProxy();
+  Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseRunningArsinAndRestoreProxy();
   Result := '';
 end;

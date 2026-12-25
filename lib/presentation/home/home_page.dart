@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../models/app_settings.dart';
 import '../../models/subscription.dart';
 import '../../models/traffic_stats.dart';
 import '../../providers/app_controller.dart';
@@ -79,6 +80,16 @@ class HomePage extends StatelessWidget {
               ],
             ),
             actions: [
+              // Quick switch back to Simple Mode
+              IconButton(
+                tooltip: isFa ? 'تغییر به حالت ساده' : 'Switch to Simple Mode',
+                onPressed: () => controller.chooseUiMode(AppUiMode.simple),
+                icon: const Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 20,
+                  color: AppTheme.connectedEmerald,
+                ),
+              ),
               // Quick FA/EN language switch
               TextButton.icon(
                 onPressed: controller.toggleLanguage,

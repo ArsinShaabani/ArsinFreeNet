@@ -1,10 +1,13 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../models/app_settings.dart';
 import '../../providers/app_controller.dart';
 import '../home/home_page.dart';
 import '../logs/logs_page.dart';
+import '../mode/mode_selection_page.dart';
 import '../settings/settings_page.dart';
+import '../simple/simple_mode_page.dart';
 import '../subscriptions/subscriptions_page.dart';
 import '../widgets/update_dialog.dart';
 
@@ -48,6 +51,23 @@ class _MainShellState extends State<MainShell> {
     return AnimatedBuilder(
       animation: widget.controller,
       builder: (context, _) {
+        final mode = widget.controller.activeUiMode;
+        if (mode == AppUiMode.unselected) {
+          return ModeSelectionPage(controller: widget.controller);
+        }
+        if (mode == AppUiMode.simple) {
+          return PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (!kIsWeb && Platform.isAndroid) {
+                widget.controller.moveAndroidToBackground();
+              }
+            },
+            child: SimpleModePage(controller: widget.controller),
+          );
+        }
+
         final s = widget.controller.strings;
         final width = MediaQuery.of(context).size.width;
         final useRail = width >= 720 || widget.controller.isTvMode;

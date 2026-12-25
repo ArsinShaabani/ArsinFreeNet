@@ -2,8 +2,8 @@ class AppConstants {
   AppConstants._();
 
   static const String appName = 'ArsinFreeNet';
-  static const String appVersion = '1.4.0';
-  static const int appBuildNumber = 5;
+  static const String appVersion = '1.5.0';
+  static const int appBuildNumber = 6;
 
   // Project GitHub repository for self-upgrade & community links
   static const String githubOwner = 'ArsinShaabani';

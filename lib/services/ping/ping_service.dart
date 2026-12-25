@@ -11,7 +11,9 @@ import '../vpn/vpn_engine.dart';
 class PingService {
   PingService._();
 
-  /// Fallback TCP handshake check (only used when sing-box core binary is unavailable).
+  static const String _fallbackProbeUrl = 'http://www.gstatic.com/generate_204';
+
+  /// Fallback TCP handshake check (ONLY used when sing-box binary is completely unavailable).
   static Future<int> tcpPing(
     String host,
     int port, {
@@ -37,13 +39,55 @@ class PingService {
     }
   }
 
-  /// Measures REAL end-to-end HTTP 204 latency through a sing-box Clash API outbound.
-  /// Returns delay in ms, or -1 if the proxy cannot reach the real internet.
+  /// Measures REAL end-to-end HTTP delay through a sing-box Clash API outbound.
+  /// When [warmSample] is true (used for single-config / active server checks),
+  /// runs a fast follow-up probe to eliminate cold TLS handshake spikes and return
+  /// accurate steady-state latency!
   static Future<int> clashApiUrlTest({
     required int clashApiPort,
     required String testUrl,
     int timeoutMs = 4500,
     String proxyTag = 'proxy',
+    bool warmSample = false,
+  }) async {
+    var first = await _singleClashDelay(
+      clashApiPort: clashApiPort,
+      testUrl: testUrl,
+      timeoutMs: timeoutMs,
+      proxyTag: proxyTag,
+    );
+
+    // Retry once against secondary 204 endpoint if primary URL returned transient failure
+    if (first <= 0 && testUrl != _fallbackProbeUrl) {
+      first = await _singleClashDelay(
+        clashApiPort: clashApiPort,
+        testUrl: _fallbackProbeUrl,
+        timeoutMs: timeoutMs,
+        proxyTag: proxyTag,
+      );
+    }
+
+    if (first <= 0) return -1;
+    if (!warmSample) return first;
+
+    // Second warm probe removes cold-start TLS/QUIC handshake inflation
+    final second = await _singleClashDelay(
+      clashApiPort: clashApiPort,
+      testUrl: testUrl,
+      timeoutMs: timeoutMs,
+      proxyTag: proxyTag,
+    );
+    if (second > 0) {
+      return second < first ? second : ((first + second) ~/ 2);
+    }
+    return first;
+  }
+
+  static Future<int> _singleClashDelay({
+    required int clashApiPort,
+    required String testUrl,
+    required int timeoutMs,
+    required String proxyTag,
   }) async {
     try {
       final uri = Uri.parse(
@@ -64,14 +108,16 @@ class PingService {
     }
   }
 
-  /// Runs 100% REAL end-to-end URL-test pings across a batch of configs using
-  /// an ephemeral sing-box core (tests actual VLESS/VMess/Trojan/Reality/HY2 handshake
-  /// + HTTP 204 internet connectivity — dead Cloudflare IPs & bad UUIDs return -1!).
+  /// Runs 100% REAL end-to-end URL-test pings across configs using chunked ephemeral
+  /// `sing-box` cores with strict pre-validation & controlled concurrency (`<= 6`) so:
+  /// - Malformed configs never crash the batch core or cause silent TCP fallback lies!
+  /// - Network congestion / jitter does not artificially inflate ping numbers!
   static Future<Map<String, int>> pingAllReal({
     required List<VpnConfig> configs,
     required AppSettings settings,
     required VpnEngine engine,
     int testApiPort = AppConstants.defaultPingTestApiPort,
+    bool warmSample = false,
     void Function(String configId, int pingMs, int completed, int total)?
         onResult,
     bool Function()? isCancelled,
@@ -79,70 +125,112 @@ class PingService {
     final results = <String, int>{};
     if (configs.isEmpty) return results;
 
-    final batch = SingBoxConfigBuilder.buildBatchPingConfig(
-      configs: configs,
-      settings: settings,
-      testApiPort: testApiPort,
-    );
+    final total = configs.length;
+    var completed = 0;
 
-    final started = await engine.startPingTestCore(
-      configJson: batch.configJson,
-      apiPort: testApiPort,
-    );
-
-    if (!started) {
-      // Fallback only if core binary is not present (e.g. unit test environment)
-      return pingAllTcpFallback(
-        configs,
-        timeoutMs: settings.pingTimeoutMs,
-        concurrency: settings.pingConcurrency,
-        onResult: onResult,
-        isCancelled: isCancelled,
-      );
+    // Separate valid vs invalid configs upfront
+    final validConfigs = <VpnConfig>[];
+    for (final cfg in configs) {
+      if (SingBoxConfigBuilder.isValidForSingBox(cfg)) {
+        validConfigs.add(cfg);
+      } else {
+        results[cfg.id] = -1;
+        completed++;
+        onResult?.call(cfg.id, -1, completed, total);
+      }
     }
 
-    try {
-      final total = configs.length;
-      var nextIndex = 0;
-      var completed = 0;
-      final workerCount = settings.pingConcurrency.clamp(1, 14);
+    if (validConfigs.isEmpty) return results;
 
-      Future<void> worker() async {
-        while (true) {
-          if (isCancelled != null && isCancelled()) return;
-          final current = nextIndex;
-          if (current >= total) return;
-          nextIndex++;
+    // Process in chunks of 35 so sing-box startup stays instant (<150ms) and isolated
+    const chunkSize = 35;
+    final workerCount = settings.pingConcurrency.clamp(1, 6);
 
-          final cfg = configs[current];
-          final tag = batch.configIdToTag[cfg.id];
-          int ms = -1;
-          if (tag != null) {
-            ms = await clashApiUrlTest(
-              clashApiPort: testApiPort,
-              testUrl: settings.connectionTestUrl,
-              timeoutMs: settings.pingTimeoutMs,
-              proxyTag: tag,
-            );
+    for (var offset = 0; offset < validConfigs.length; offset += chunkSize) {
+      if (isCancelled != null && isCancelled()) break;
+      final end = (offset + chunkSize).clamp(0, validConfigs.length);
+      final chunk = validConfigs.sublist(offset, end);
+
+      final batch = SingBoxConfigBuilder.buildBatchPingConfig(
+        configs: chunk,
+        settings: settings,
+        testApiPort: testApiPort,
+      );
+
+      final started = await engine.startPingTestCore(
+        configJson: batch.configJson,
+        apiPort: testApiPort,
+      );
+
+      if (!started) {
+        // Only fall back to TCP if core binary is truly absent (e.g. dev/unit test)
+        final hasWindowsCore =
+            Platform.isWindows && (await engine.findWindowsCoreBinary()) != null;
+        if (!hasWindowsCore && !Platform.isAndroid) {
+          final fallback = await pingAllTcpFallback(
+            chunk,
+            timeoutMs: settings.pingTimeoutMs,
+            concurrency: workerCount,
+            onResult: (id, ms, _, __) {
+              completed++;
+              onResult?.call(id, ms, completed, total);
+            },
+            isCancelled: isCancelled,
+          );
+          results.addAll(fallback);
+        } else {
+          // Core binary exists but chunk failed to load — mark chunk failed honestly
+          for (final cfg in chunk) {
+            results[cfg.id] = -1;
+            completed++;
+            onResult?.call(cfg.id, -1, completed, total);
           }
-          results[cfg.id] = ms;
-          completed++;
-          onResult?.call(cfg.id, ms, completed, total);
         }
+        continue;
       }
 
-      await Future.wait(List.generate(workerCount, (_) => worker()));
-      return results;
-    } finally {
-      await engine.stopPingTestCore();
+      try {
+        var nextIndex = 0;
+
+        Future<void> worker() async {
+          while (true) {
+            if (isCancelled != null && isCancelled()) return;
+            final current = nextIndex;
+            if (current >= chunk.length) return;
+            nextIndex++;
+
+            final cfg = chunk[current];
+            final tag = batch.configIdToTag[cfg.id];
+            var ms = -1;
+            if (tag != null) {
+              ms = await clashApiUrlTest(
+                clashApiPort: testApiPort,
+                testUrl: settings.connectionTestUrl,
+                timeoutMs: settings.pingTimeoutMs,
+                proxyTag: tag,
+                warmSample: warmSample || chunk.length == 1,
+              );
+            }
+            results[cfg.id] = ms;
+            completed++;
+            onResult?.call(cfg.id, ms, completed, total);
+          }
+        }
+
+        await Future.wait(List.generate(workerCount, (_) => worker()));
+      } finally {
+        await engine.stopPingTestCore();
+      }
     }
+
+    return results;
   }
 
-  /// Fallback TCP worker pool.
+  /// Fallback TCP worker pool (only used if sing-box binary is unavailable).
   static Future<Map<String, int>> pingAllTcpFallback(
     List<VpnConfig> configs, {
     int timeoutMs = 3500,
-    int concurrency = 12,
+    int concurrency = 6,
     void Function(String configId, int pingMs, int completed, int total)?
         onResult,
     bool Function()? isCancelled,
@@ -153,7 +241,7 @@ class PingService {
     var nextIndex = 0;
     var completed = 0;
     final total = configs.length;
-    final workerCount = concurrency.clamp(1, 16);
+    final workerCount = concurrency.clamp(1, 10);
 
     Future<void> worker() async {
       while (true) {

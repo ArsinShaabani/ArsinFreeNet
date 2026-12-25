@@ -8,7 +8,7 @@ import '../models/app_settings.dart';
 import '../models/subscription.dart';
 import '../models/traffic_stats.dart';
 import '../models/vpn_config.dart';
-import '../services/catalog/goida_catalog_service.dart';
+import '../services/catalog/mahsa_catalog_service.dart';
 import '../services/parser/vpn_uri_parser.dart';
 import '../services/ping/ping_service.dart';
 import '../services/ping/speed_test_service.dart';
@@ -18,7 +18,7 @@ import '../services/vpn/vpn_engine.dart';
 
 class AppController extends ChangeNotifier {
   final LocalStorageService _storage;
-  final GoidaCatalogService _catalogService;
+  final MahsaCatalogService _catalogService;
   final VpnEngine _vpnEngine;
   final AppUpdaterService _updaterService;
 
@@ -93,11 +93,11 @@ class AppController extends ChangeNotifier {
 
   AppController({
     LocalStorageService? storage,
-    GoidaCatalogService? catalogService,
+    MahsaCatalogService? catalogService,
     VpnEngine? vpnEngine,
     AppUpdaterService? updaterService,
   })  : _storage = storage ?? LocalStorageService(),
-        _catalogService = catalogService ?? GoidaCatalogService(),
+        _catalogService = catalogService ?? MahsaCatalogService(),
         _vpnEngine = vpnEngine ?? VpnEngine(),
         _updaterService = updaterService ?? AppUpdaterService();
 
@@ -188,6 +188,48 @@ class AppController extends ChangeNotifier {
     _subscriptions = await _storage.loadSubscriptions();
     _selectedSubId = await _storage.loadSelectedSubId();
     _selectedConfigId = await _storage.loadSelectedConfigId();
+
+    // Cleanly migrate legacy goida-vpn-configs users to MahsaFreeConfig (MCI & MTN)
+    var settingsMigrated = false;
+    if (_settings.catalogOwner.toLowerCase() == 'aneek0' ||
+        _settings.catalogRepo.toLowerCase() == 'goida-vpn-configs') {
+      _settings = _settings.copyWith(
+        catalogOwner: AppConstants.defaultCatalogOwner,
+        catalogRepo: AppConstants.defaultCatalogRepo,
+        catalogBranch: AppConstants.defaultCatalogBranch,
+      );
+      settingsMigrated = true;
+    }
+    if (settingsMigrated) {
+      await _storage.saveSettings(_settings);
+    }
+
+    final legacySubs = _subscriptions
+        .where(
+          (s) =>
+              s.id.startsWith('goida_') ||
+              s.url.toLowerCase().contains('goida-vpn-configs'),
+        )
+        .toList();
+    if (legacySubs.isNotEmpty) {
+      for (final old in legacySubs) {
+        await _storage.deleteConfigsForSubscription(old.id);
+      }
+      _subscriptions.removeWhere(
+        (s) =>
+            s.id.startsWith('goida_') ||
+            s.url.toLowerCase().contains('goida-vpn-configs'),
+      );
+      await _storage.saveSubscriptions(_subscriptions);
+      if (_selectedSubId != null &&
+          !_subscriptions.any((s) => s.id == _selectedSubId)) {
+        _selectedSubId =
+            _subscriptions.isNotEmpty ? _subscriptions.first.id : null;
+        _selectedConfigId = null;
+        await _storage.saveSelectedSubId(_selectedSubId);
+        await _storage.saveSelectedConfigId(null);
+      }
+    }
 
     final lifetime = await _storage.loadLifetimeTraffic();
     _lifetimeUploadBase = lifetime.upload;
@@ -362,8 +404,10 @@ class AppController extends ChangeNotifier {
         branch: _settings.catalogBranch,
       );
       _catalogItems = result.items;
-      _catalogRepoPushedAt = result.repoLastPushedAt;
-      _appendLog('Fetched ${result.items.length} live config subscriptions');
+      _catalogRepoPushedAt = result.latestPushedAt;
+      _appendLog(
+        'Fetched ${result.mciItems.length} MCI + ${result.mtnItems.length} MTN subscriptions',
+      );
     } catch (e) {
       _catalogError = e.toString();
       _appendLog('Catalog fetch error: $e');
@@ -385,12 +429,12 @@ class AppController extends ChangeNotifier {
 
     for (final item in selectedItems) {
       if (isCatalogItemAdded(item)) continue;
+      final opTag = item.operatorCategory.name;
       final sub = SubscriptionItem(
-        id: 'goida_${item.index}_${DateTime.now().millisecondsSinceEpoch}',
-        name: item.isSpecialWhitelistBypass
-            ? 'Config #${item.index} • SNI/CIDR Bypass'
-            : 'Config #${item.index} (${item.fileName})',
+        id: 'mahsa_${opTag}_${item.index}_${DateTime.now().millisecondsSinceEpoch}',
+        name: item.displayConfigTitle(isPersian: _settings.isPersian),
         url: item.mirrorUrl,
+        operatorCategory: item.operatorCategory,
         githubSource: '',
         sourcePageUrl: item.sourceUrl,
         remoteLastUpdated: item.lastUpdatedLabel,
@@ -481,10 +525,14 @@ class AppController extends ChangeNotifier {
 
     try {
       String? remoteUpdated = sub.remoteLastUpdated;
-      if (sub.catalogIndex != null && _catalogItems.isNotEmpty) {
+      if (_catalogItems.isNotEmpty) {
         for (final c in _catalogItems) {
-          if (c.index == sub.catalogIndex) {
-            remoteUpdated = c.lastUpdatedLabel;
+          if (c.mirrorUrl == sub.url ||
+              (c.operatorCategory == sub.operatorCategory &&
+                  c.index == sub.catalogIndex)) {
+            if (c.lastUpdatedLabel.isNotEmpty) {
+              remoteUpdated = c.lastUpdatedLabel;
+            }
             break;
           }
         }
@@ -563,12 +611,14 @@ class AppController extends ChangeNotifier {
         clashApiPort: _settings.clashApiPort,
         testUrl: _settings.connectionTestUrl,
         timeoutMs: _settings.pingTimeoutMs,
+        warmSample: true,
       );
     } else {
       final results = await PingService.pingAllReal(
         configs: [config],
         settings: _settings,
         engine: _vpnEngine,
+        warmSample: true,
       );
       ms = results[config.id] ?? -1;
     }

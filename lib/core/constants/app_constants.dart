@@ -2,8 +2,8 @@ class AppConstants {
   AppConstants._();
 
   static const String appName = 'ArsinFreeNet';
-  static const String appVersion = '1.3.0';
-  static const int appBuildNumber = 4;
+  static const String appVersion = '1.4.0';
+  static const int appBuildNumber = 5;
 
   // Project GitHub repository for self-upgrade & community links
   static const String githubOwner = 'ArsinShaabani';
@@ -13,18 +13,18 @@ class AppConstants {
   static const String githubReleasesApi =
       'https://api.github.com/repos/$githubOwner/$githubRepo/releases/latest';
 
-  // Upstream live subscription catalog repository (goida-vpn-configs)
-  static const String defaultCatalogOwner = 'aneek0';
-  static const String defaultCatalogRepo = 'goida-vpn-configs';
+  // Upstream live subscription catalog repository (MahsaFreeConfig: MCI & MTN)
+  static const String defaultCatalogOwner = 'mahsanet';
+  static const String defaultCatalogRepo = 'MahsaFreeConfig';
   static const String defaultCatalogBranch = 'main';
   static const String defaultCatalogRepoUrl =
       'https://github.com/$defaultCatalogOwner/$defaultCatalogRepo';
-  static const String defaultCatalogReadmeRawUrl =
-      'https://raw.githubusercontent.com/$defaultCatalogOwner/$defaultCatalogRepo/$defaultCatalogBranch/README.md';
-  static const String defaultCatalogRepoApiUrl =
-      'https://api.github.com/repos/$defaultCatalogOwner/$defaultCatalogRepo';
-  static const String defaultCatalogMirrorBaseUrl =
-      'https://raw.githubusercontent.com/$defaultCatalogOwner/$defaultCatalogRepo/$defaultCatalogBranch/githubmirror';
+  static const String mciCatalogPath = 'mci';
+  static const String mtnCatalogPath = 'mtn';
+  static const String mciCatalogTreeUrl =
+      'https://github.com/$defaultCatalogOwner/$defaultCatalogRepo/tree/$defaultCatalogBranch/$mciCatalogPath';
+  static const String mtnCatalogTreeUrl =
+      'https://github.com/$defaultCatalogOwner/$defaultCatalogRepo/tree/$defaultCatalogBranch/$mtnCatalogPath';
 
   // Official sing-box core release metadata
   static const String singBoxVersion = '1.14.10';

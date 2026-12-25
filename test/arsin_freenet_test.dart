@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'package:arsin_freenet/core/utils/formatters.dart';
 import 'package:arsin_freenet/main.dart';
 import 'package:arsin_freenet/models/app_settings.dart';
+import 'package:arsin_freenet/models/subscription.dart';
 import 'package:arsin_freenet/models/vpn_config.dart';
 import 'package:arsin_freenet/providers/app_controller.dart';
-import 'package:arsin_freenet/services/catalog/goida_catalog_service.dart';
+import 'package:arsin_freenet/services/catalog/mahsa_catalog_service.dart';
 import 'package:arsin_freenet/services/parser/vpn_uri_parser.dart';
 import 'package:arsin_freenet/services/ping/speed_test_service.dart';
 import 'package:arsin_freenet/services/singbox/singbox_config_builder.dart';
@@ -13,31 +14,69 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  group('GoidaCatalogService Markdown parser & clean config titles', () {
-    test('parses live goida-vpn-configs README table and hides source repo in UI title', () {
-      const sampleReadme = '''
-## 📊 Статус конфигов
+  group('MahsaCatalogService MCI & MTN operator catalogs', () {
+    test('parses MCI and MTN directory contents cleanly into two categories', () {
+      final sampleMci = [
+        {
+          'type': 'file',
+          'name': 'sub_2.txt',
+          'size': 9028,
+          'download_url':
+              'https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/main/mci/sub_2.txt',
+          'html_url':
+              'https://github.com/mahsanet/MahsaFreeConfig/blob/main/mci/sub_2.txt',
+        },
+        {
+          'type': 'file',
+          'name': 'sub_1.txt',
+          'size': 7992,
+          'download_url':
+              'https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/main/mci/sub_1.txt',
+          'html_url':
+              'https://github.com/mahsanet/MahsaFreeConfig/blob/main/mci/sub_1.txt',
+        },
+      ];
 
-| № | Файл | Источник | Время | Дата |
-|--|--|--|--|--|
-| 1 | [`1.txt`](https://github.com/aneek0/goida-vpn-configs/raw/refs/heads/main/githubmirror/1.txt) | [sakha1370/OpenRay](https://github.com/sakha1370/OpenRay/raw/refs/heads/main/output/all_valid_proxies.txt) | 22:18 (МСК) | 17.12.2026 |
-| 5 | [`5.txt`](https://github.com/aneek0/goida-vpn-configs/raw/refs/heads/main/githubmirror/5.txt) | [miladtahanian/V2RayCFGDumper](https://raw.githubusercontent.com/miladtahanian/V2RayCFGDumper/refs/heads/main/sub.txt) | 18:06 (МСК) | 22.12.2026 |
-| 26 | [`26.txt`](https://github.com/aneek0/goida-vpn-configs/raw/refs/heads/main/githubmirror/26.txt) | [Обход SNI/CIDR белых списков](https://github.com/aneek0/goida-vpn-configs/raw/refs/heads/main/githubmirror/26.txt) | 18:06 (МСК) | 22.12.2026 |
-''';
-
-      final items = GoidaCatalogService.parseReadmeCatalog(sampleReadme);
-      expect(items.length, 3);
-      expect(items[0].index, 1);
-      expect(items[0].displayConfigTitle(isPersian: false), 'Config #1 (1.txt)');
-      expect(items[0].displayConfigTitle(isPersian: true), 'کانفیگ ۱ (1.txt)');
-      expect(items[0].displayConfigTitle(isPersian: false), isNot(contains('sakha1370')));
-      expect(
-        items[0].mirrorUrl,
-        'https://raw.githubusercontent.com/aneek0/goida-vpn-configs/main/githubmirror/1.txt',
+      final mciItems = MahsaCatalogService.parseDirectoryContentsJson(
+        sampleMci,
+        owner: 'mahsanet',
+        repo: 'MahsaFreeConfig',
+        branch: 'main',
+        folder: 'mci',
+        category: OperatorCategory.mci,
+        lastUpdatedDate: '2026-12-25',
+        lastUpdatedTime: '04:30',
       );
-      expect(items[0].lastUpdatedLabel, '17.12.2026 • 22:18 MSK');
-      expect(items[2].index, 26);
-      expect(items[2].isSpecialWhitelistBypass, isTrue);
+
+      expect(mciItems.length, 2);
+      expect(mciItems[0].index, 1);
+      expect(mciItems[0].operatorCategory, OperatorCategory.mci);
+      expect(mciItems[0].displayConfigTitle(isPersian: true),
+          'همراه اول • اشتراک ۱ (sub_1.txt)');
+      expect(mciItems[0].displayConfigTitle(isPersian: false),
+          'MCI • Sub #1 (sub_1.txt)');
+      expect(mciItems[0].lastUpdatedLabel, '2026-12-25 • 04:30');
+
+      final mtnItems = MahsaCatalogService.parseDirectoryContentsJson(
+        [
+          {
+            'type': 'file',
+            'name': 'sub_1.txt',
+            'size': 9212,
+            'download_url':
+                'https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/main/mtn/sub_1.txt',
+          },
+        ],
+        owner: 'mahsanet',
+        repo: 'MahsaFreeConfig',
+        branch: 'main',
+        folder: 'mtn',
+        category: OperatorCategory.mtn,
+      );
+      expect(mtnItems.length, 1);
+      expect(mtnItems[0].operatorCategory, OperatorCategory.mtn);
+      expect(mtnItems[0].displayConfigTitle(isPersian: true),
+          'ایرانسل • اشتراک ۱ (sub_1.txt)');
     });
   });
 
@@ -96,6 +135,28 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
       expect(configs.length, 1);
       expect(configs.first.protocol, VpnProtocol.trojan);
       expect(configs.first.name, 'TestNode');
+    });
+
+    test('parses percent-encoded Base64 Shadowsocks & validates sing-box safety', () {
+      final ssPercent =
+          'ss://YWVzLTI1Ni1nY206WlJwZ2FCZUd4dEVOSVhndmhwa1pCS3o5R25XUlMyZFljeDlPK2EyaXdOND0%3D@149.102.239.195:19999#%40V2rayng_Fast';
+      final parsed = VpnUriParser.parseUri(ssPercent, subscriptionId: 'mci1');
+      expect(parsed, isNotNull);
+      expect(parsed!.protocol, VpnProtocol.shadowsocks);
+      expect(parsed.params['method'], 'aes-256-gcm');
+      expect(SingBoxConfigBuilder.isValidForSingBox(parsed), isTrue);
+
+      const brokenSs = VpnConfig(
+        id: 'bad',
+        subscriptionId: 's',
+        name: 'Bad',
+        protocol: VpnProtocol.shadowsocks,
+        server: '1.2.3.4',
+        port: 443,
+        rawUri: 'ss://bad',
+        params: {'method': 'invalid-cipher-xyz', 'password': '123'},
+      );
+      expect(SingBoxConfigBuilder.isValidForSingBox(brokenSs), isFalse);
     });
   });
 
@@ -209,6 +270,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
           server: '1.1.1.1',
           port: 443,
           rawUri: 'vless://1',
+          params: {'uuid': '11111111-1111-1111-1111-111111111111'},
           pingMs: 180,
         ),
         const VpnConfig(
@@ -219,6 +281,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
           server: '2.2.2.2',
           port: 443,
           rawUri: 'vless://2',
+          params: {'uuid': '11111111-1111-1111-1111-111111111111'},
           pingMs: 1100,
         ),
         const VpnConfig(
@@ -229,6 +292,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
           server: '3.3.3.3',
           port: 443,
           rawUri: 'vless://3',
+          params: {'uuid': '11111111-1111-1111-1111-111111111111'},
           pingMs: -1,
         ),
         const VpnConfig(
@@ -239,6 +303,7 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
           server: '4.4.4.4',
           port: 443,
           rawUri: 'vless://4',
+          params: {'uuid': '11111111-1111-1111-1111-111111111111'},
         ),
       ];
 

@@ -17,14 +17,12 @@
   - **ویندوز (Windows x64)**: هسته رسمی `sing-box` همراه با حالت System Proxy (بدون نیاز به دسترسی ادمین) و حالت VPN کامل (TUN).
   - **گوشی اندروید (Android)**: سرویس بومی `VpnService` + `sing-box` + `hev-socks5-tunnel`.
   - **تلویزیون اندروید (Android TV)**: پشتیبانی کامل از کنترل (D-Pad Focus Highlight)، بنر رسمی لانچر تلویزیون (`LEANBACK_LAUNCHER`) و پشتیبانی از پردازنده‌های `arm64-v8a` و `armeabi-v7a`.
-- 📡 **خواندن زنده لیست اشتراک‌ها از گیت‌هاب (`aneek0/goida-vpn-configs`)**:
-  - با زدن دکمه **«افزودن ساب / Add Subscription»** لیست زنده از گیت‌هاب خوانده می‌شود.
-  - نمایش **نام مخزن گیت‌هاب منبع** و **تاریخ و ساعت آخرین بروزرسانی** در کنار هر اشتراک.
-  - انتخاب دلخواه اشتراک‌ها (تکی، گروهی، یا انتخاب پیشنهادی شامل فایل ۲۶ ویژه عبور از SNI/CIDR).
-  - مدیریت هوشمند فایل‌های بسیار حجیم (محدودیت ایمن خواندن برای جلوگیری از پر شدن رم در تلویزیون اندروید).
-- 🗂️ **صفحه اختصاصی کانفیگ‌ها برای هر اشتراک**:
+- 📡 **اشتراک‌های رایگان زنده به تفکیک اپراتور (`mahsanet/MahsaFreeConfig`)**:
+  - دسته‌بندی مستقیم به دو بخش **همراه اول (MCI)** و **ایرانسل (MTN)** هنگام زدن دکمه **«افزودن ساب / Add Subscription»**.
+  - نمایش تاریخ و ساعت آخرین بروزرسانی کنار هر اشتراک و انتخاب تکی یا گروهی.
+- 🗂️ **صفحه اختصاصی کانفیگ‌ها + تست سرعت دانلود و آپلود واقعی**:
   - کلیک روی هر اشتراک شما را مستقیم به صفحه کانفیگ‌های همان ساب هدایت می‌کند.
-  - فیلتر بر اساس پروتکل، جستجو، **تست پینگ تکی و گروهی (Ping All)**، **مرتب‌سازی بر اساس پینگ** و **اتصال به سریع‌ترین سرور**.
+  - فیلتر پروتکل، **تست پینگ دقیق واقعی با `sing-box`**، **تست سرعت دانلود و آپلود (Mbps)** با انتخاب محدوده (همه / پینگ خوب / همه پینگ‌داده‌ها)، **یافتن بهترین کانفیگ سالم** و **اتصال به سریع‌ترین سرور**.
 - ⚡ **پشتیبانی از انواع پروتکل‌های VPN** (با قدرت هسته `sing-box`):
   - `VLESS` (Reality / TLS / WS / gRPC / HTTPUpgrade / Vision)
   - `VMess`, `Trojan`, `Shadowsocks`, `Hysteria2`, `Hysteria`, `TUIC`, `WireGuard`, `SOCKS5`, `HTTP`, `SSH`
@@ -46,10 +44,11 @@ ArsinFreeNet
 │   ├── l10n/          # Complete Bilingual Persian (RTL) & English (LTR) strings
 │   ├── models/        # VpnConfig, SubscriptionItem, AppSettings, TrafficStats
 │   ├── services/
-│   │   ├── catalog/   # Live GitHub goida-vpn-configs README parser & safe streamer
+│   │   ├── catalog/   # Live GitHub MahsaFreeConfig (MCI & MTN) catalog & safe streamer
 │   │   ├── parser/    # Universal multi-protocol URI & Base64 subscription parser
-│   │   ├── singbox/   # sing-box 1.11–1.14 JSON config generator (Iran rules + TLS Fragment)
-│   │   ├── ping/      # Concurrent TCP ping & Clash API URL delay tester
+│   │   ├── singbox/   # sing-box 1.14 JSON config generator & strict pre-validator
+│   │   ├── ping/      # Accurate chunked URL-test ping & real Download/Upload speed tester
+│   │   ├── desktop/   # Windows System Tray & minimize-to-tray controller
 │   │   ├── vpn/       # Cross-platform Windows & Android sing-box engine controller
 │   │   ├── storage/   # Local persistence & JSON backup exporter
 │   │   └── updater/   # GitHub Releases self-update checker

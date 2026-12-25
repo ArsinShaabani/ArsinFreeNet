@@ -68,10 +68,12 @@ class AppStrings {
   String get addCustomSub =>
       isFa ? 'افزودن لینک دلخواه / کلیپ‌بورد' : 'Custom URL / Clipboard';
   String get githubCatalogTitle =>
-      isFa ? 'کاتالوگ زنده گیت‌هاب (goida-vpn-configs)' : 'Live GitHub Catalog';
+      isFa ? 'اشتراک‌های رایگان همراه اول و ایرانسل' : 'Free MCI & Irancell Subscriptions';
   String get githubCatalogSubtitle => isFa
-      ? 'لیست زنده اشتراک‌ها مستقیم از گیت‌هاب خوانده می‌شود. موارد دلخواه را انتخاب کنید:'
-      : 'Fetched live from GitHub. Choose subscriptions to add to your list:';
+      ? 'اپراتور خود را انتخاب کنید (همراه اول یا ایرانسل) و اشتراک‌های دلخواه را اضافه کنید:'
+      : 'Choose your operator (MCI or Irancell) and pick free subscriptions to add:';
+  String get operatorMci => isFa ? 'همراه اول (MCI)' : 'MCI (Hamrah-e Aval)';
+  String get operatorMtn => isFa ? 'ایرانسل (MTN)' : 'Irancell (MTN)';
   String get refreshCatalog => isFa ? 'بروزرسانی لیست' : 'Refresh List';
   String get selectRecommended => isFa ? 'انتخاب پیشنهادی' : 'Recommended';
   String get selectAll => isFa ? 'انتخاب همه' : 'Select All';

@@ -152,7 +152,7 @@ class AppSettings {
     this.enableTlsPadding = false,
     this.connectionTestUrl = AppConstants.defaultTestUrl,
     this.pingTimeoutMs = 5000,
-    this.pingConcurrency = 10,
+    this.pingConcurrency = 6,
     this.autoSortByPing = true,
     this.catalogOwner = AppConstants.defaultCatalogOwner,
     this.catalogRepo = AppConstants.defaultCatalogRepo,
@@ -436,7 +436,7 @@ class AppSettings {
       connectionTestUrl:
           json['connectionTestUrl'] as String? ?? AppConstants.defaultTestUrl,
       pingTimeoutMs: (json['pingTimeoutMs'] as num?)?.toInt() ?? 5000,
-      pingConcurrency: (json['pingConcurrency'] as num?)?.toInt() ?? 10,
+      pingConcurrency: (json['pingConcurrency'] as num?)?.toInt() ?? 6,
       autoSortByPing: json['autoSortByPing'] as bool? ?? true,
       catalogOwner:
           json['catalogOwner'] as String? ?? AppConstants.defaultCatalogOwner,

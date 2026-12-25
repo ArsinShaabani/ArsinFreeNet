@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../models/subscription.dart';
 import '../../providers/app_controller.dart';
 import '../configs/subscription_configs_page.dart';
 import '../widgets/tv_focus_card.dart';
@@ -114,6 +115,11 @@ class SubscriptionsPage extends StatelessWidget {
                     final isSelectedSub =
                         controller.selectedSubscription?.id == sub.id;
                     final isSyncing = controller.isSyncingSub(sub.id);
+                    final opColor = sub.operatorCategory == OperatorCategory.mci
+                        ? AppTheme.accentCyan
+                        : (sub.operatorCategory == OperatorCategory.mtn
+                            ? AppTheme.persianGold
+                            : AppTheme.primaryIndigo);
 
                     return TvFocusCard(
                       selected: isSelectedSub,
@@ -126,19 +132,15 @@ class SubscriptionsPage extends StatelessWidget {
                               Container(
                                 padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
-                                  color: (sub.catalogIndex == 26
-                                          ? AppTheme.connectedEmerald
-                                          : AppTheme.primaryIndigo)
-                                      .withValues(alpha: 0.16),
+                                  color: opColor.withValues(alpha: 0.16),
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Icon(
-                                  sub.catalogIndex == 26
-                                      ? Icons.verified_user_rounded
-                                      : Icons.public_rounded,
-                                  color: sub.catalogIndex == 26
-                                      ? AppTheme.connectedEmerald
-                                      : AppTheme.primaryIndigo,
+                                  sub.operatorCategory ==
+                                          OperatorCategory.custom
+                                      ? Icons.public_rounded
+                                      : Icons.sim_card_rounded,
+                                  color: opColor,
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -148,29 +150,28 @@ class SubscriptionsPage extends StatelessWidget {
                                   children: [
                                     Row(
                                       children: [
-                                        if (sub.fileName != null) ...[
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: AppTheme.accentCyan
-                                                  .withValues(alpha: 0.16),
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                            ),
-                                            child: Text(
-                                              sub.fileName!,
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w700,
-                                                color: AppTheme.accentCyan,
-                                              ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color:
+                                                opColor.withValues(alpha: 0.18),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            sub.operatorCategory
+                                                .shortBadge(isPersian: isFa),
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800,
+                                              color: opColor,
                                             ),
                                           ),
-                                          const SizedBox(width: 6),
-                                        ],
+                                        ),
+                                        const SizedBox(width: 6),
                                         Expanded(
                                           child: Text(
                                             sub.displayTitle(isPersian: isFa),

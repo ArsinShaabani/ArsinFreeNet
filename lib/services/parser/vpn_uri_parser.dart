@@ -281,19 +281,23 @@ class VpnUriParser {
     if (body.contains('@')) {
       // SIP002: ss://base64(method:password)@host:port/?plugin=...
       final atIdx = body.lastIndexOf('@');
-      final userPart = body.substring(0, atIdx);
-      final hostPart = body.substring(atIdx + 1).split('?').first;
+      final rawUserPart = body.substring(0, atIdx).trim();
+      final hostPart = body.substring(atIdx + 1).split('?').first.replaceAll('/', '');
+
+      // Decode percent-encoding first (many subs encode trailing '=' as '%3D')
+      String userPart = rawUserPart;
+      try {
+        userPart = Uri.decodeComponent(rawUserPart);
+      } catch (_) {}
 
       String decodedUser = userPart;
       if (!userPart.contains(':')) {
         decodedUser = _tryDecodeBase64(userPart) ?? userPart;
-      } else {
-        decodedUser = Uri.decodeComponent(userPart);
       }
 
       final colonIdx = decodedUser.indexOf(':');
       if (colonIdx <= 0) return null;
-      method = decodedUser.substring(0, colonIdx);
+      method = decodedUser.substring(0, colonIdx).trim();
       password = decodedUser.substring(colonIdx + 1);
 
       final hostUri = Uri.parse('ss://$hostPart');

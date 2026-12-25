@@ -34,7 +34,76 @@ class SingBoxConfigBuilder {
     return const JsonEncoder.withIndent('  ').convert(map);
   }
 
-  /// Builds a lightweight sing-box 1.14 JSON config containing all candidate
+  static const Set<String> _validSsMethods = {
+    'none',
+    'aes-128-gcm',
+    'aes-192-gcm',
+    'aes-256-gcm',
+    'chacha20-ietf-poly1305',
+    'xchacha20-ietf-poly1305',
+    '2022-blake3-aes-128-gcm',
+    '2022-blake3-aes-256-gcm',
+    '2022-blake3-chacha20-poly1305',
+    'aes-128-ctr',
+    'aes-192-ctr',
+    'aes-256-ctr',
+    'aes-128-cfb',
+    'aes-192-cfb',
+    'aes-256-cfb',
+    'rc4-md5',
+    'chacha20-ietf',
+  };
+
+  static bool _isIpLiteral(String host) {
+    final trimmed = host.trim();
+    if (trimmed.isEmpty) return false;
+    return InternetAddress.tryParse(trimmed) != null;
+  }
+
+  /// Strictly validates a parsed [VpnConfig] before adding it to a sing-box
+  /// batch config so one malformed public config NEVER crashes batch ping/speed-test!
+  static bool isValidForSingBox(VpnConfig cfg) {
+    if (cfg.protocol == VpnProtocol.unknown) return false;
+    if (cfg.server.trim().isEmpty || cfg.port <= 0 || cfg.port > 65535) {
+      return false;
+    }
+    final p = cfg.params;
+    switch (cfg.protocol) {
+      case VpnProtocol.vless:
+      case VpnProtocol.vmess:
+        final uuid = (p['uuid'] ?? '').toString().trim();
+        if (uuid.isEmpty) return false;
+        if (cfg.security.toLowerCase() == 'reality' &&
+            (p['pbk'] ?? '').toString().trim().isEmpty) {
+          return false;
+        }
+        return true;
+      case VpnProtocol.trojan:
+        return (p['password'] ?? '').toString().isNotEmpty;
+      case VpnProtocol.shadowsocks:
+        final method = (p['method'] ?? '').toString().toLowerCase().trim();
+        final password = (p['password'] ?? '').toString();
+        return _validSsMethods.contains(method) && password.isNotEmpty;
+      case VpnProtocol.hysteria2:
+        return (p['password'] ?? '').toString().isNotEmpty;
+      case VpnProtocol.hysteria:
+        return (p['auth'] ?? '').toString().isNotEmpty;
+      case VpnProtocol.tuic:
+        return (p['uuid'] ?? '').toString().trim().isNotEmpty;
+      case VpnProtocol.wireguard:
+        final priv = (p['privateKey'] ?? '').toString().trim();
+        final pub = (p['publicKey'] ?? '').toString().trim();
+        return priv.length >= 40 && pub.length >= 40;
+      case VpnProtocol.socks:
+      case VpnProtocol.http:
+      case VpnProtocol.ssh:
+        return true;
+      case VpnProtocol.unknown:
+        return false;
+    }
+  }
+
+  /// Builds a lightweight sing-box 1.14 JSON config containing all validated candidate
   /// configs as tagged outbounds (`p_0`, `p_1`, ...) for real Clash API `/proxies/<tag>/delay` testing.
   static ({String configJson, Map<String, String> configIdToTag})
       buildBatchPingConfig({
@@ -48,7 +117,7 @@ class SingBoxConfigBuilder {
 
     for (var i = 0; i < configs.length; i++) {
       final cfg = configs[i];
-      if (cfg.protocol == VpnProtocol.unknown || cfg.server.isEmpty) continue;
+      if (!isValidForSingBox(cfg)) continue;
       final tag = 'p_$i';
       try {
         if (cfg.protocol == VpnProtocol.wireguard) {
@@ -77,6 +146,7 @@ class SingBoxConfigBuilder {
       if (endpoints.isNotEmpty) 'endpoints': endpoints,
       'route': {
         'final': 'direct',
+        'auto_detect_interface': false,
         'default_domain_resolver': {
           'server': 'direct-dns',
           'strategy': 'prefer_ipv4',
@@ -113,7 +183,7 @@ class SingBoxConfigBuilder {
 
     for (var i = 0; i < configs.length; i++) {
       final cfg = configs[i];
-      if (cfg.protocol == VpnProtocol.unknown || cfg.server.isEmpty) continue;
+      if (!isValidForSingBox(cfg)) continue;
       final tag = 's_$i';
       try {
         if (cfg.protocol == VpnProtocol.wireguard) {
@@ -584,9 +654,9 @@ class SingBoxConfigBuilder {
   }) {
     final p = config.params;
     final baseDialer = <String, dynamic>{
-      'connect_timeout': '10s',
-      'tcp_keep_alive': '30s',
-      'tcp_keep_alive_interval': '15s',
+      'connect_timeout': '8s',
+      'tcp_keep_alive': '25s',
+      'tcp_keep_alive_interval': '10s',
     };
 
     switch (config.protocol) {
@@ -599,8 +669,11 @@ class SingBoxConfigBuilder {
           'uuid': p['uuid'] ?? '',
           ...baseDialer,
         };
-        final flow = (p['flow'] ?? '').toString();
-        if (flow.isNotEmpty) out['flow'] = flow;
+        final flow = (p['flow'] ?? '').toString().trim();
+        // Only emit sing-box supported VLESS flow values
+        if (flow == 'xtls-rprx-vision') {
+          out['flow'] = flow;
+        }
         _attachTransport(out, config.transport, p);
         _attachTls(out, config.security, p, config.server, settings);
         return out;
@@ -653,20 +726,22 @@ class SingBoxConfigBuilder {
         };
 
       case VpnProtocol.hysteria2:
+        final hySni = (p['sni'] ?? config.server).toString().trim().isEmpty
+            ? config.server
+            : p['sni'].toString().trim();
         final out = <String, dynamic>{
           'type': 'hysteria2',
           'tag': tag,
           'server': config.server,
           'server_port': config.port,
           'password': p['password'] ?? '',
-          'up_mbps': (p['upMbps'] as int?) ?? 50,
-          'down_mbps': (p['downMbps'] as int?) ?? 100,
+          'up_mbps': ((p['upMbps'] as int?) ?? 50).clamp(1, 1000),
+          'down_mbps': ((p['downMbps'] as int?) ?? 100).clamp(1, 2000),
           'tls': {
             'enabled': true,
-            'server_name': (p['sni'] ?? config.server).toString().isEmpty
-                ? config.server
-                : p['sni'],
-            'insecure': p['insecure'] == true,
+            'server_name': hySni,
+            // IP-based Hysteria2 servers use self-signed certs; allow them automatically
+            'insecure': p['insecure'] == true || _isIpLiteral(hySni),
           },
         };
         final obfs = (p['obfs'] ?? '').toString();

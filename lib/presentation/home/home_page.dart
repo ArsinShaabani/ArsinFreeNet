@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../models/subscription.dart';
 import '../../models/traffic_stats.dart';
 import '../../providers/app_controller.dart';
 import '../configs/subscription_configs_page.dart';
@@ -221,16 +222,29 @@ class HomePage extends StatelessWidget {
                                         vertical: 5,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: AppTheme.primaryIndigo
+                                        color: (item.operatorCategory ==
+                                                    OperatorCategory.mci
+                                                ? AppTheme.accentCyan
+                                                : (item.operatorCategory ==
+                                                        OperatorCategory.mtn
+                                                    ? AppTheme.persianGold
+                                                    : AppTheme.primaryIndigo))
                                             .withValues(alpha: 0.16),
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                       child: Text(
-                                        item.fileName ?? 'SUB',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
+                                        item.operatorCategory
+                                            .shortBadge(isPersian: isFa),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
                                           fontSize: 11,
-                                          color: AppTheme.primaryIndigo,
+                                          color: item.operatorCategory ==
+                                                  OperatorCategory.mci
+                                              ? AppTheme.accentCyan
+                                              : (item.operatorCategory ==
+                                                      OperatorCategory.mtn
+                                                  ? AppTheme.persianGold
+                                                  : AppTheme.primaryIndigo),
                                         ),
                                       ),
                                     ),

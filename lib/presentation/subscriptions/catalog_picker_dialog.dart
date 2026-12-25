@@ -32,8 +32,7 @@ class CatalogPickerDialog extends StatefulWidget {
 class _CatalogPickerDialogState extends State<CatalogPickerDialog>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
-  final Set<int> _selectedIndices = {};
-  final TextEditingController _searchCtrl = TextEditingController();
+  final Set<String> _selectedKeys = {};
   final TextEditingController _manualUrlCtrl = TextEditingController();
   final TextEditingController _manualNameCtrl = TextEditingController();
   bool _isAdding = false;
@@ -42,7 +41,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.controller.fetchLiveCatalog();
     });
@@ -51,29 +50,16 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
   @override
   void dispose() {
     _tabController.dispose();
-    _searchCtrl.dispose();
     _manualUrlCtrl.dispose();
     _manualNameCtrl.dispose();
     super.dispose();
   }
 
-  void _selectRecommended(List<CatalogSubscriptionItem> items) {
-    const recommendedIds = {1, 4, 5, 11, 15, 26};
-    setState(() {
-      for (final item in items) {
-        if (recommendedIds.contains(item.index) &&
-            !widget.controller.isCatalogItemAdded(item)) {
-          _selectedIndices.add(item.index);
-        }
-      }
-    });
-  }
-
   Future<void> _confirmAddSelected() async {
-    if (_selectedIndices.isEmpty || _isAdding) return;
+    if (_selectedKeys.isEmpty || _isAdding) return;
     setState(() => _isAdding = true);
     final chosen = widget.controller.catalogItems
-        .where((e) => _selectedIndices.contains(e.index))
+        .where((e) => _selectedKeys.contains(e.uniqueKey))
         .toList();
     try {
       await widget.controller.addCatalogSubscriptions(chosen);
@@ -113,15 +99,12 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
         final ctrl = widget.controller;
         final s = ctrl.strings;
         final isFa = ctrl.settings.isPersian;
-        final query = _searchCtrl.text.trim().toLowerCase();
-        final filtered = ctrl.catalogItems.where((item) {
-          if (query.isEmpty) return true;
-          final title = item.displayConfigTitle(isPersian: isFa).toLowerCase();
-          return title.contains(query) ||
-              item.fileName.toLowerCase().contains(query) ||
-              item.lastUpdatedDate.toLowerCase().contains(query) ||
-              '${item.index}'.contains(query);
-        }).toList();
+        final mciItems = ctrl.catalogItems
+            .where((e) => e.operatorCategory == OperatorCategory.mci)
+            .toList();
+        final mtnItems = ctrl.catalogItems
+            .where((e) => e.operatorCategory == OperatorCategory.mtn)
+            .toList();
 
         return Column(
           children: [
@@ -137,8 +120,8 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Icon(
-                      Icons.add_link_rounded,
-                      color: AppTheme.primaryIndigo,
+                      Icons.cell_tower_rounded,
+                      color: AppTheme.accentCyan,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -154,9 +137,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                                   ),
                         ),
                         Text(
-                          isFa
-                              ? 'لیست زنده کانفیگ‌ها (انتخاب دلخواه)'
-                              : 'Live Config Subscriptions',
+                          s.githubCatalogTitle,
                           style:
                               Theme.of(context).textTheme.bodySmall?.copyWith(
                                     color: AppTheme.accentCyan,
@@ -166,6 +147,12 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                     ),
                   ),
                   IconButton(
+                    tooltip: s.refreshCatalog,
+                    onPressed:
+                        ctrl.isLoadingCatalog ? null : ctrl.fetchLiveCatalog,
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                  IconButton(
                     icon: const Icon(Icons.close_rounded),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -173,16 +160,29 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
               ),
             ),
 
+            // 3 Tabs: Hamrah-e Aval (MCI) | Irancell (MTN) | Custom URL
             TabBar(
               controller: _tabController,
               tabs: [
                 Tab(
-                  icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                  text: s.addSubFromGithub,
+                  icon: const Icon(
+                    Icons.sim_card_rounded,
+                    size: 18,
+                    color: AppTheme.accentCyan,
+                  ),
+                  text: isFa ? 'همراه اول (MCI)' : 'MCI',
+                ),
+                Tab(
+                  icon: const Icon(
+                    Icons.sim_card_rounded,
+                    size: 18,
+                    color: AppTheme.persianGold,
+                  ),
+                  text: isFa ? 'ایرانسل (MTN)' : 'Irancell',
                 ),
                 Tab(
                   icon: const Icon(Icons.edit_note_rounded, size: 18),
-                  text: s.addCustomSub,
+                  text: isFa ? 'لینک دلخواه' : 'Custom',
                 ),
               ],
             ),
@@ -191,7 +191,20 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
               child: TabBarView(
                 controller: _tabController,
                 children: [
-                  _buildCatalogTab(context, ctrl, filtered),
+                  _buildOperatorTab(
+                    context,
+                    ctrl: ctrl,
+                    category: OperatorCategory.mci,
+                    items: mciItems,
+                    accentColor: AppTheme.accentCyan,
+                  ),
+                  _buildOperatorTab(
+                    context,
+                    ctrl: ctrl,
+                    category: OperatorCategory.mtn,
+                    items: mtnItems,
+                    accentColor: AppTheme.persianGold,
+                  ),
                   _buildManualTab(context, ctrl),
                 ],
               ),
@@ -202,82 +215,90 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
     );
   }
 
-  Widget _buildCatalogTab(
-    BuildContext context,
-    AppController ctrl,
-    List<CatalogSubscriptionItem> items,
-  ) {
+  Widget _buildOperatorTab(
+    BuildContext context, {
+    required AppController ctrl,
+    required OperatorCategory category,
+    required List<CatalogSubscriptionItem> items,
+    required Color accentColor,
+  }) {
     final s = ctrl.strings;
     final isFa = ctrl.settings.isPersian;
+    final opLabel = category.displayName(isPersian: isFa);
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                        hintText: isFa
-                            ? 'جستجو بر اساس نام کانفیگ یا تاریخ...'
-                            : 'Search by config name or date...',
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: accentColor.withValues(alpha: 0.4)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.signal_cellular_alt_rounded,
+                        size: 15, color: accentColor),
+                    const SizedBox(width: 5),
+                    Text(
+                      opLabel,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                        color: accentColor,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.filledTonal(
-                    tooltip: s.refreshCatalog,
-                    onPressed:
-                        ctrl.isLoadingCatalog ? null : ctrl.fetchLiveCatalog,
-                    icon: const Icon(Icons.refresh_rounded),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  ActionChip(
-                    avatar: const Icon(Icons.auto_awesome, size: 16),
-                    label: Text(s.selectRecommended),
-                    onPressed: () => _selectRecommended(ctrl.catalogItems),
+              const SizedBox(width: 8),
+              if (ctrl.catalogRepoPushedAt != null)
+                Expanded(
+                  child: Text(
+                    '${s.lastUpdated}: ${Formatters.formatRelativeTime(ctrl.catalogRepoPushedAt, persian: isFa)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: AppTheme.connectedEmerald,
+                          fontSize: 11.5,
+                        ),
                   ),
-                  ActionChip(
-                    avatar: const Icon(Icons.select_all_rounded, size: 16),
-                    label: Text(s.selectAll),
-                    onPressed: () => setState(() {
-                      for (final item in items) {
-                        if (!ctrl.isCatalogItemAdded(item)) {
-                          _selectedIndices.add(item.index);
-                        }
-                      }
-                    }),
-                  ),
-                  if (_selectedIndices.isNotEmpty)
-                    ActionChip(
-                      avatar: const Icon(Icons.clear_rounded, size: 16),
-                      label: Text(s.clearSelection),
-                      onPressed: () => setState(_selectedIndices.clear),
-                    ),
-                  if (ctrl.catalogRepoPushedAt != null)
-                    Text(
-                      '${s.lastUpdated}: ${Formatters.formatRelativeTime(ctrl.catalogRepoPushedAt, persian: isFa)}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: AppTheme.connectedEmerald,
-                          ),
-                    ),
-                ],
+                )
+              else
+                const Spacer(),
+              ActionChip(
+                avatar: const Icon(Icons.select_all_rounded, size: 15),
+                label: Text(
+                  isFa ? 'انتخاب همه' : 'Select All',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                onPressed: items.isEmpty
+                    ? null
+                    : () => setState(() {
+                          for (final item in items) {
+                            if (!ctrl.isCatalogItemAdded(item)) {
+                              _selectedKeys.add(item.uniqueKey);
+                            }
+                          }
+                        }),
               ),
+              if (_selectedKeys.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                ActionChip(
+                  avatar: const Icon(Icons.clear_rounded, size: 15),
+                  label: Text(
+                    s.clearSelection,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  onPressed: () => setState(_selectedKeys.clear),
+                ),
+              ],
             ],
           ),
         ),
@@ -292,13 +313,13 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                       const SizedBox(height: 12),
                       Text(
                         isFa
-                            ? 'در حال دریافت لیست زنده کانفیگ‌ها...'
-                            : 'Fetching live config list...',
+                            ? 'در حال دریافت لیست زنده $opLabel...'
+                            : 'Fetching live $opLabel subscriptions...',
                       ),
                     ],
                   ),
                 )
-              : ctrl.catalogError != null
+              : ctrl.catalogError != null && items.isEmpty
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
@@ -326,16 +347,17 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                       ),
                     )
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
                       itemCount: items.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {
                         final item = items[index];
                         final alreadyAdded = ctrl.isCatalogItemAdded(item);
-                        final selected = _selectedIndices.contains(item.index);
+                        final selected = _selectedKeys.contains(item.uniqueKey);
 
                         return TvFocusCard(
                           selected: selected,
+                          selectedBorderColor: accentColor,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
                             vertical: 10,
@@ -345,9 +367,9 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                               : () {
                                   setState(() {
                                     if (selected) {
-                                      _selectedIndices.remove(item.index);
+                                      _selectedKeys.remove(item.uniqueKey);
                                     } else {
-                                      _selectedIndices.add(item.index);
+                                      _selectedKeys.add(item.uniqueKey);
                                     }
                                   });
                                 },
@@ -360,9 +382,10 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                                     : (v) {
                                         setState(() {
                                           if (v == true) {
-                                            _selectedIndices.add(item.index);
+                                            _selectedKeys.add(item.uniqueKey);
                                           } else {
-                                            _selectedIndices.remove(item.index);
+                                            _selectedKeys
+                                                .remove(item.uniqueKey);
                                           }
                                         });
                                       },
@@ -373,11 +396,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                                   vertical: 5,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: item.isSpecialWhitelistBypass
-                                      ? AppTheme.connectedEmerald
-                                          .withValues(alpha: 0.2)
-                                      : AppTheme.primaryIndigo
-                                          .withValues(alpha: 0.16),
+                                  color: accentColor.withValues(alpha: 0.16),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
@@ -385,14 +404,11 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                                   style: TextStyle(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 12,
-                                    color: item.isSpecialWhitelistBypass
-                                        ? AppTheme.connectedEmerald
-                                        : AppTheme.primaryIndigo,
+                                    color: accentColor,
                                   ),
                                 ),
                               ),
                               const SizedBox(width: 12),
-                              // ONLY Config Name + Last Updated Date/Time (NO GitHub repo source name)
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -412,13 +428,17 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                                         Icon(
                                           Icons.update_rounded,
                                           size: 14,
-                                          color: AppTheme.accentCyan
+                                          color: accentColor
                                               .withValues(alpha: 0.9),
                                         ),
                                         const SizedBox(width: 5),
                                         Expanded(
                                           child: Text(
-                                            '${s.lastUpdated}: ${item.lastUpdatedLabel}',
+                                            item.lastUpdatedLabel.isNotEmpty
+                                                ? '${s.lastUpdated}: ${item.lastUpdatedLabel}'
+                                                : (isFa
+                                                    ? 'بروزرسانی خودکار زنده'
+                                                    : 'Live Auto-Updated'),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: Theme.of(context)
@@ -447,7 +467,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                     ),
         ),
 
-        // Bottom Sticky Bar
+        // Bottom Sticky Action Bar (shared count across MCI + MTN)
         Container(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
           decoration: BoxDecoration(
@@ -462,8 +482,8 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
               Expanded(
                 child: Text(
                   isFa
-                      ? '${Formatters.toPersianDigits('${_selectedIndices.length}')} مورد انتخاب شده'
-                      : '${_selectedIndices.length} selected',
+                      ? '${Formatters.toPersianDigits('${_selectedKeys.length}')} اشتراک انتخاب شده'
+                      : '${_selectedKeys.length} selected',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
@@ -473,7 +493,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
               ),
               const SizedBox(width: 8),
               FilledButton.icon(
-                onPressed: (_selectedIndices.isEmpty || _isAdding)
+                onPressed: (_selectedKeys.isEmpty || _isAdding)
                     ? null
                     : _confirmAddSelected,
                 icon: _isAdding
@@ -486,7 +506,7 @@ class _CatalogPickerDialogState extends State<CatalogPickerDialog>
                         ),
                       )
                     : const Icon(Icons.download_done_rounded),
-                label: Text('${s.addSelected} (${_selectedIndices.length})'),
+                label: Text('${s.addSelected} (${_selectedKeys.length})'),
               ),
             ],
           ),

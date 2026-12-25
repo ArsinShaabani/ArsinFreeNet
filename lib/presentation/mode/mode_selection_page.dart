@@ -212,11 +212,13 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
                                   () => _rememberChoice = v ?? false,
                                 ),
                               ),
-                              Text(
-                                isFa
-                                    ? 'دفعه بعد مستقیم وارد همین حالت شو (هر زمان قابل تغییر است)'
-                                    : 'Skip this screen next time (can switch anytime)',
-                                style: Theme.of(context).textTheme.bodySmall,
+                              Flexible(
+                                child: Text(
+                                  isFa
+                                      ? 'دفعه بعد مستقیم وارد همین حالت شو (هر زمان قابل تغییر است)'
+                                      : 'Skip this screen next time (can switch anytime)',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
                               ),
                             ],
                           ),

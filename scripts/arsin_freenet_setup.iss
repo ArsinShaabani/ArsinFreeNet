@@ -1,12 +1,12 @@
 #define MyAppName "ArsinFreeNet"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.0"
+  #define MyAppVersion "1.6.0"
 #endif
 #ifndef SourceDir
-  #define SourceDir "..\releases\v1.5.0\ArsinFreeNet-Windows"
+  #define SourceDir "..\releases\v1.6.0\ArsinFreeNet-Windows"
 #endif
 #ifndef OutputDir
-  #define OutputDir "..\releases\v1.5.0"
+  #define OutputDir "..\releases\v1.6.0"
 #endif
 
 [Setup]

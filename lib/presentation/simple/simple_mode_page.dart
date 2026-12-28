@@ -494,6 +494,74 @@ class _SimpleModePageState extends State<SimpleModePage> {
                   ),
                 ],
               ),
+
+            // Non-intrusive live Background Speed-Test Progress Pill (while already connected!)
+            if (ctrl.isSimpleBgTesting && ctrl.simpleBgOperator == op) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: opColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: opColor.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(opColor),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isFa
+                                ? 'تست سرعت باقی کانفیگ‌ها در پس‌زمینه (بدون تداخل با VPN)... ${Formatters.toPersianDigits('${pool.length}')} از ۱۰ آماده'
+                                : 'Background speed-testing remaining servers (isolated)... ${pool.length}/10 ready',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: opColor,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: isFa ? 'توقف تست پس‌زمینه' : 'Stop background test',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: AppTheme.dangerRose,
+                          ),
+                          onPressed: ctrl.cancelSimpleBgTest,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: (pool.length / 10.0).clamp(0.1, 1.0),
+                        minHeight: 4,
+                        valueColor: AlwaysStoppedAnimation<Color>(opColor),
+                        backgroundColor: opColor.withValues(alpha: 0.16),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),

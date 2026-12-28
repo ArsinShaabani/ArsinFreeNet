@@ -207,6 +207,8 @@ class SpeedTestService {
     required VpnEngine engine,
     int proxyPort = AppConstants.defaultSpeedTestProxyPort,
     int apiPort = AppConstants.defaultSpeedTestApiPort,
+    String? bindInterface,
+    String? bindIpv4,
     void Function(
       ConfigSpeedResult result,
       VpnConfig config,
@@ -223,6 +225,8 @@ class SpeedTestService {
       settings: settings,
       proxyPort: proxyPort,
       apiPort: apiPort,
+      bindInterface: bindInterface,
+      bindIpv4: bindIpv4,
     );
 
     final started = await engine.startPingTestCore(

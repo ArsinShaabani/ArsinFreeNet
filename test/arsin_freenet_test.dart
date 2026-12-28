@@ -326,10 +326,14 @@ wireguard://privkey123@wg.example.com:51820?publickey=pubkey456&address=172.16.0
         settings: const AppSettings(),
         proxyPort: 19205,
         apiPort: 19206,
+        bindInterface: 'Wi-Fi 2',
+        bindIpv4: '192.168.1.5',
       );
       expect(speedCfg.configIdToTag['1'], 's_0');
       expect(speedCfg.configJson, contains('speed-select'));
       expect(speedCfg.configJson, contains('19205'));
+      expect(speedCfg.configJson, contains('"bind_interface":"Wi-Fi 2"'));
+      expect(speedCfg.configJson, contains('"inet4_bind_address":"192.168.1.5"'));
     });
   });
 

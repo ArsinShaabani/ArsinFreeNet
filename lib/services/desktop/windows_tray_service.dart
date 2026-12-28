@@ -164,6 +164,9 @@ class WindowsTrayService with TrayListener, WindowListener {
       await controller.shutdownCleanly();
     } catch (_) {}
     try {
+      await controller.onBeforeProcessExit?.call();
+    } catch (_) {}
+    try {
       await trayManager.destroy();
     } catch (_) {}
     try {

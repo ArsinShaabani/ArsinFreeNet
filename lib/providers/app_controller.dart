@@ -84,6 +84,11 @@ class AppController extends ChangeNotifier {
   String _simpleSearchStage = '';
   bool _simpleNeedsSubRefresh = false;
   String? _simpleStatusNote;
+  bool _isSimpleBgTesting = false;
+  bool _cancelSimpleBgFlag = false;
+  int _simpleBgTested = 0;
+  int _simpleBgTotal = 0;
+  OperatorCategory? _simpleBgOperator;
   final Map<OperatorCategory, List<VpnConfig>> _simpleTopPools = {};
   final Map<OperatorCategory, int> _simplePoolIndex = {};
 
@@ -158,6 +163,10 @@ class AppController extends ChangeNotifier {
   String get simpleSearchStage => _simpleSearchStage;
   bool get simpleNeedsSubRefresh => _simpleNeedsSubRefresh;
   String? get simpleStatusNote => _simpleStatusNote;
+  bool get isSimpleBgTesting => _isSimpleBgTesting;
+  int get simpleBgTested => _simpleBgTested;
+  int get simpleBgTotal => _simpleBgTotal;
+  OperatorCategory? get simpleBgOperator => _simpleBgOperator;
   List<VpnConfig> simplePoolFor(OperatorCategory op) =>
       List.unmodifiable(_simpleTopPools[op] ?? const []);
   int simpleCurrentIndexFor(OperatorCategory op) => _simplePoolIndex[op] ?? 0;
@@ -415,14 +424,27 @@ class AppController extends ChangeNotifier {
   }
 
   void selectSimpleOperator(OperatorCategory? op) {
+    if (_simpleOperator != op) {
+      cancelSimpleBgTest();
+    }
     _simpleOperator = op;
     _simpleNeedsSubRefresh = false;
     _simpleStatusNote = null;
     notifyListeners();
   }
 
+  void cancelSimpleBgTest() {
+    _cancelSimpleBgFlag = true;
+    if (_isSimpleBgTesting) {
+      _isSimpleBgTesting = false;
+      unawaited(_vpnEngine.stopPingTestCore());
+      notifyListeners();
+    }
+  }
+
   void cancelSimpleSearch() {
     _cancelSimpleSearchFlag = true;
+    _cancelSimpleBgFlag = true;
     _cancelBatchPing = true;
     _cancelSpeedTest = true;
   }
@@ -430,15 +452,18 @@ class AppController extends ChangeNotifier {
   /// Simple Mode Smart Operator Flow (identical full automation for MTN Irancell & MCI Hamrah-e Aval):
   /// 1) Fetches ALL subscriptions under the chosen operator (`mtn` or `mci`).
   /// 2) Pings ALL configs and keeps only reachable ones (`pingMs > 0`), sorted fastest first.
-  /// 3) Runs real Download & Upload speed tests and STOPS IMMEDIATELY once 10 best working
-  ///    configs are collected!
-  /// 4) Auto-connects to #1 and verifies live tunnel health; if broken, automatically
-  ///    fails over #2 -> #3 -> ... -> #10. If none work, prompts user to refresh operator subs!
+  /// 3) Speed-tests candidates and IMMEDIATELY connects on the VERY FIRST working config!
+  /// 4) Once connected & live-verified, seamlessly continues speed-testing the remaining
+  ///    pinged configs IN THE BACKGROUND (bound directly to the physical NIC on Windows and
+  ///    bypassed via `addDisallowedApplication` on Android so the active VPN NEVER distorts
+  ///    the background speed tests!) until up to 10 verified top configs are ready!
   Future<void> startSimpleOperatorFlow(
     OperatorCategory operator, {
     bool forceRefresh = false,
   }) async {
     if (operator == OperatorCategory.custom || _isSimpleSearching) return;
+
+    cancelSimpleBgTest();
 
     final isFa = _settings.isPersian;
     final opName = operator == OperatorCategory.mtn
@@ -448,6 +473,7 @@ class AppController extends ChangeNotifier {
     _simpleOperator = operator;
     _isSimpleSearching = true;
     _cancelSimpleSearchFlag = false;
+    _cancelSimpleBgFlag = false;
     _cancelBatchPing = false;
     _cancelSpeedTest = false;
     _simpleNeedsSubRefresh = false;
@@ -460,10 +486,14 @@ class AppController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // Disconnect any active tunnel before scanning so pings/speeds measure direct ISP
+      // Disconnect any active tunnel before scanning so initial pings/speeds measure direct ISP
       if (isConnected || isConnecting) {
         await disconnect();
       }
+
+      // Capture physical network adapter BEFORE opening VPN tunnel so background tests
+      // bypass Windows TUN (`arsin-tun0`) cleanly and never get distorted by the active VPN!
+      final physBinding = await _vpnEngine.detectPhysicalNetworkBinding();
 
       // Phase 1: Fetch all operator subscription files
       final catalog = await _catalogService.fetchCatalog(
@@ -536,7 +566,7 @@ class AppController extends ChangeNotifier {
         engine: _vpnEngine,
         isCancelled: () => _cancelSimpleSearchFlag,
         onResult: (_, __, completed, total) {
-          _simpleSearchProgress = 0.22 + (0.33 * (completed / total));
+          _simpleSearchProgress = 0.22 + (0.36 * (completed / total));
           if (completed % 4 == 0 || completed == total) {
             _simpleSearchStage = isFa
                 ? 'تست پینگ $opName (${Formatters.toPersianDigits('$completed')}/${Formatters.toPersianDigits('$total')})...'
@@ -568,62 +598,93 @@ class AppController extends ChangeNotifier {
         return;
       }
 
-      // Phase 3: Real Download & Upload Speed Tests — STOP IMMEDIATELY once 10 best found!
-      const targetTopCount = 10;
-      final verifiedTop = <VpnConfig>[];
-      var stopEarly = false;
+      // Phase 3: Instant First-Hit Speed Test!
+      // Stop blocking the moment the FIRST good working config is found, connect immediately,
+      // and continue testing the remaining configs in the background (up to 10 total)!
+      var scanCursor = 0;
+      VpnConfig? connectedWinner;
 
-      _simpleSearchProgress = 0.56;
-      _simpleSearchStage = isFa
-          ? 'تست سرعت کانفیگ‌های سالم $opName (۰ از ۱۰)...'
-          : 'Speed-testing reachable $opName configs (0/10)...';
-      notifyListeners();
+      while (scanCursor < pingedConfigs.length && !_cancelSimpleSearchFlag) {
+        final remainingSlice = pingedConfigs.sublist(scanCursor);
+        VpnConfig? firstWorking;
+        var testedInSlice = 0;
 
-      await SpeedTestService.testBatch(
-        configs: pingedConfigs,
-        settings: _settings,
-        engine: _vpnEngine,
-        isCancelled: () => _cancelSimpleSearchFlag || stopEarly,
-        onResult: (res, cfg, completed, total) {
-          if (res.isWorking) {
-            verifiedTop.add(
-              cfg.copyWith(
+        _simpleSearchProgress =
+            0.58 + (0.28 * (scanCursor / pingedConfigs.length));
+        _simpleSearchStage = isFa
+            ? 'یافتن اولین کانفیگ پرسرعت $opName...'
+            : 'Finding first fast working $opName server...';
+        notifyListeners();
+
+        await SpeedTestService.testBatch(
+          configs: remainingSlice,
+          settings: _settings,
+          engine: _vpnEngine,
+          bindInterface: physBinding?.interfaceName,
+          bindIpv4: physBinding?.ipv4,
+          isCancelled: () => _cancelSimpleSearchFlag || firstWorking != null,
+          onResult: (res, cfg, completed, total) {
+            testedInSlice = completed;
+            if (res.isWorking && firstWorking == null) {
+              firstWorking = cfg.copyWith(
                 downloadMbps: res.downloadMbps,
                 uploadMbps: res.uploadMbps,
                 isVerifiedWorking: true,
-              ),
-            );
-            if (verifiedTop.length >= targetTopCount) {
-              stopEarly = true;
+              );
             }
+            final overallDone = scanCursor + completed;
+            _simpleSearchProgress =
+                0.58 + (0.28 * (overallDone / pingedConfigs.length));
+            _simpleSearchStage = isFa
+                ? 'تست سرعت برای اتصال فوری $opName (${Formatters.toPersianDigits('$overallDone')}/${Formatters.toPersianDigits('${pingedConfigs.length}')})...'
+                : 'Speed-testing for instant connect ($overallDone/${pingedConfigs.length})...';
+            notifyListeners();
+          },
+        );
+
+        scanCursor += testedInSlice > 0 ? testedInSlice : remainingSlice.length;
+        if (_cancelSimpleSearchFlag || firstWorking == null) break;
+
+        // Immediately connect to this 1st good config and verify live health!
+        final candidate = firstWorking!;
+        _simpleTopPools[operator] = [candidate];
+        _simplePoolIndex[operator] = 0;
+        _configsBySub[subId] = [candidate];
+        _simpleSearchProgress = 0.92;
+        _simpleSearchStage = isFa
+            ? 'اتصال فوری به اولین سرور سالم $opName...'
+            : 'Connecting immediately to first working $opName server...';
+        notifyListeners();
+
+        await connect(candidate);
+        if (isConnected) {
+          final liveMs = await PingService.clashApiUrlTest(
+            clashApiPort: _settings.clashApiPort,
+            testUrl: _settings.connectionTestUrl,
+            timeoutMs: 4500,
+            warmSample: false,
+          );
+          if (liveMs > 0) {
+            _activeServerPing = liveMs;
+            connectedWinner = candidate.copyWith(pingMs: liveMs);
+            _simpleTopPools[operator] = [connectedWinner];
+            _configsBySub[subId] = [connectedWinner];
+            _simpleNeedsSubRefresh = false;
+            _simpleStatusNote = isFa
+                ? 'متصل شد! در حال تکمیل ۱۰ سرور برتر $opName در پس‌زمینه...'
+                : 'Connected! Completing top 10 $opName servers in background...';
+            break;
           }
-          final foundFraction = (verifiedTop.length / targetTopCount).clamp(0.0, 1.0);
-          final scanFraction = (completed / total).clamp(0.0, 1.0);
-          _simpleSearchProgress =
-              0.56 + (0.32 * (foundFraction > scanFraction ? foundFraction : scanFraction));
-          _simpleSearchStage = isFa
-              ? 'یافتن ۱۰ کانفیگ برتر $opName (${Formatters.toPersianDigits('${verifiedTop.length}')} از ۱۰ تأیید شد)...'
-              : 'Finding top 10 $opName configs (${verifiedTop.length}/10 verified)...';
-          notifyListeners();
-        },
-      );
+          // Live check failed -> disconnect and keep scanning remaining pinged configs
+          await disconnect();
+        }
+      }
 
       if (_cancelSimpleSearchFlag) return;
 
-      // Sort verified top configs by throughput + ping
-      verifiedTop.sort((a, b) {
-        final aScore = (a.downloadMbps ?? 0) * 0.75 + (a.uploadMbps ?? 0) * 0.25;
-        final bScore = (b.downloadMbps ?? 0) * 0.75 + (b.uploadMbps ?? 0) * 0.25;
-        final cmp = bScore.compareTo(aScore);
-        if (cmp != 0) return cmp;
-        return (a.pingMs ?? 99999).compareTo(b.pingMs ?? 99999);
-      });
-
-      final topList = verifiedTop.take(targetTopCount).toList();
-      _simpleTopPools[operator] = topList;
-      _simplePoolIndex[operator] = 0;
-
-      if (topList.isEmpty) {
+      if (connectedWinner == null) {
+        _simpleTopPools[operator] = const [];
+        _simplePoolIndex[operator] = 0;
         _simpleNeedsSubRefresh = true;
         _simpleStatusNote = isFa
             ? 'هیچ کانفیگ سالمی با اینترنت فعال برای $opName پیدا نشد. لطفاً روی «بروزرسانی ساب‌های $opName» کلیک کنید.'
@@ -631,16 +692,130 @@ class AppController extends ChangeNotifier {
         return;
       }
 
-      // Save top pool into in-memory configs so selectedConfig works seamlessly everywhere
-      _configsBySub[subId] = topList;
-
-      // Phase 4: Auto-connect starting from #1 with smart automatic failover up to #10!
-      await _connectSimplePoolFromIndex(operator, startIndex: 0);
+      // Phase 4: User is ALREADY CONNECTED! Continue testing remaining configs in background
+      // cleanly isolated on the physical NIC (bypassing the active VPN tunnel)!
+      final remainingForBg = scanCursor < pingedConfigs.length
+          ? pingedConfigs.sublist(scanCursor)
+          : const <VpnConfig>[];
+      if (remainingForBg.isNotEmpty) {
+        unawaited(
+          _continueSimpleBgSpeedTest(
+            operator: operator,
+            subId: subId,
+            remainingConfigs: remainingForBg,
+            bindInterface: physBinding?.interfaceName,
+            bindIpv4: physBinding?.ipv4,
+          ),
+        );
+      } else {
+        _simpleStatusNote = isFa
+            ? 'متصل به بهترین سرور $opName'
+            : 'Connected to best $opName server';
+      }
     } catch (e) {
       _simpleNeedsSubRefresh = true;
       _simpleStatusNote = e.toString().replaceFirst('Exception: ', '');
     } finally {
       _isSimpleSearching = false;
+      notifyListeners();
+    }
+  }
+
+  /// Runs isolated background Download & Upload speed tests on remaining pinged configs
+  /// while the user stays connected to Server #1, stopping as soon as the pool reaches 10!
+  /// Uses direct physical NIC binding on Windows (`bind_interface` + `inet4_bind_address`)
+  /// and `addDisallowedApplication` on Android so the active VPN tunnel NEVER affects results!
+  Future<void> _continueSimpleBgSpeedTest({
+    required OperatorCategory operator,
+    required String subId,
+    required List<VpnConfig> remainingConfigs,
+    String? bindInterface,
+    String? bindIpv4,
+  }) async {
+    const targetTopCount = 10;
+    final isFa = _settings.isPersian;
+    final opName = operator == OperatorCategory.mtn
+        ? (isFa ? 'ایرانسل' : 'Irancell')
+        : (isFa ? 'همراه اول' : 'Hamrah-e Aval');
+
+    _isSimpleBgTesting = true;
+    _cancelSimpleBgFlag = false;
+    _simpleBgOperator = operator;
+    _simpleBgTested = 0;
+    _simpleBgTotal = remainingConfigs.length;
+    notifyListeners();
+
+    try {
+      await SpeedTestService.testBatch(
+        configs: remainingConfigs,
+        settings: _settings,
+        engine: _vpnEngine,
+        bindInterface: bindInterface,
+        bindIpv4: bindIpv4,
+        isCancelled: () =>
+            _cancelSimpleBgFlag ||
+            _simpleOperator != operator ||
+            (_simpleTopPools[operator]?.length ?? 0) >= targetTopCount,
+        onResult: (res, cfg, completed, total) {
+          _simpleBgTested = completed;
+          _simpleBgTotal = total;
+
+          if (res.isWorking) {
+            final currentPool =
+                List<VpnConfig>.from(_simpleTopPools[operator] ?? const []);
+            final activeIdx = _simplePoolIndex[operator] ?? 0;
+            final activeId = (activeIdx >= 0 && activeIdx < currentPool.length)
+                ? currentPool[activeIdx].id
+                : selectedConfig?.id;
+
+            final enriched = cfg.copyWith(
+              downloadMbps: res.downloadMbps,
+              uploadMbps: res.uploadMbps,
+              isVerifiedWorking: true,
+            );
+            if (!currentPool.any((e) => e.rawUri == enriched.rawUri)) {
+              currentPool.add(enriched);
+              // Keep the currently connected server pinned at its current slot, and
+              // sort all backup servers after it by highest real throughput!
+              if (currentPool.length > 1) {
+                final pinned = currentPool.firstWhere(
+                  (e) => e.id == activeId,
+                  orElse: () => currentPool.first,
+                );
+                final backups = currentPool
+                    .where((e) => e.id != pinned.id)
+                    .toList()
+                  ..sort((a, b) {
+                    final aScore =
+                        (a.downloadMbps ?? 0) * 0.75 + (a.uploadMbps ?? 0) * 0.25;
+                    final bScore =
+                        (b.downloadMbps ?? 0) * 0.75 + (b.uploadMbps ?? 0) * 0.25;
+                    final cmp = bScore.compareTo(aScore);
+                    if (cmp != 0) return cmp;
+                    return (a.pingMs ?? 99999).compareTo(b.pingMs ?? 99999);
+                  });
+                final updatedPool = [pinned, ...backups].take(targetTopCount).toList();
+                _simpleTopPools[operator] = updatedPool;
+                _simplePoolIndex[operator] = 0;
+                _configsBySub[subId] = updatedPool;
+              }
+            }
+          }
+          notifyListeners();
+        },
+      );
+
+      final finalCount = _simpleTopPools[operator]?.length ?? 0;
+      if (!_cancelSimpleBgFlag && _simpleOperator == operator && finalCount > 0) {
+        _simpleStatusNote = isFa
+            ? '${Formatters.toPersianDigits('$finalCount')} سرور برتر $opName آماده تعویض فوری'
+            : '$finalCount verified top $opName servers ready';
+      }
+    } catch (_) {
+      // Never disturb active user VPN session if background scan hits an error
+    } finally {
+      _isSimpleBgTesting = false;
+      _simpleBgOperator = null;
       notifyListeners();
     }
   }
@@ -1542,6 +1717,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    cancelSimpleBgTest();
     _connectionState = VpnConnectionState.disconnecting;
     notifyListeners();
 

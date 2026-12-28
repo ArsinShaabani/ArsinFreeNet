@@ -171,6 +171,85 @@ class VpnEngine {
     } catch (_) {}
   }
 
+  /// Detects the primary physical non-VPN network interface name & IPv4 address
+  /// on Windows so background speed tests bind directly to the physical NIC
+  /// (bypassing `arsin-tun0` or any active VPN tunnel cleanly!).
+  Future<({String interfaceName, String ipv4})?>
+      detectPhysicalNetworkBinding() async {
+    if (!Platform.isWindows) return null;
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+
+      final candidates = <({String interfaceName, String ipv4})>[];
+      for (final iface in interfaces) {
+        final lower = iface.name.toLowerCase();
+        if (lower.contains('tun') ||
+            lower.contains('arsin') ||
+            lower.contains('wintun') ||
+            lower.contains('wireguard') ||
+            lower.contains('tailscale') ||
+            lower.contains('docker') ||
+            lower.contains('vethernet') ||
+            lower.contains('vmware') ||
+            lower.contains('virtualbox') ||
+            lower.contains('hyper-v') ||
+            lower.contains('loopback') ||
+            lower.contains('teredo')) {
+          continue;
+        }
+        for (final addr in iface.addresses) {
+          final ip = addr.address;
+          if (ip.startsWith('169.254.') ||
+              ip.startsWith('172.19.0.') ||
+              ip.startsWith('198.18.') ||
+              ip.startsWith('10.10.14.')) {
+            continue;
+          }
+          candidates.add((interfaceName: iface.name, ipv4: ip));
+          break;
+        }
+      }
+
+      if (candidates.isEmpty) return null;
+      if (candidates.length == 1) return candidates.first;
+
+      // Disambiguate using Windows active default route metric
+      try {
+        final res = await Process.run(
+          'powershell.exe',
+          const [
+            '-NoProfile',
+            '-NonInteractive',
+            '-WindowStyle',
+            'Hidden',
+            '-Command',
+            r"Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -ExpandProperty InterfaceAlias",
+          ],
+          runInShell: false,
+        ).timeout(const Duration(seconds: 3));
+        final lines = res.stdout
+            .toString()
+            .split(RegExp(r'\r?\n'))
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty);
+        for (final alias in lines) {
+          for (final c in candidates) {
+            if (c.interfaceName.toLowerCase() == alias.toLowerCase()) {
+              return c;
+            }
+          }
+        }
+      } catch (_) {}
+
+      return candidates.first;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Detects the primary private LAN IPv4 address for LAN VPN Sharing display.
   Future<String> detectLocalLanIp() async {
     try {
@@ -418,8 +497,13 @@ class VpnEngine {
       await workDir.create(recursive: true);
     }
 
-    // Ensure no stale sing-box.exe holds ports or TUN adapters from a prior crash
-    await _killAllWindowsSingBoxProcesses();
+    // Stop only any prior active VPN core process (never kill an active background test core)
+    if (_windowsCoreProcess != null) {
+      try {
+        _windowsCoreProcess!.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      _windowsCoreProcess = null;
+    }
 
     var useTun = settings.serviceMode == ServiceMode.vpn;
     var startedOk = await _spawnWindowsSingBox(
@@ -710,7 +794,6 @@ class VpnEngine {
           );
         } catch (_) {}
       }
-      await _killAllWindowsSingBoxProcesses();
       _emitLog('Disconnected Windows VPN core & restored Internet settings');
     } else if (Platform.isAndroid) {
       try {

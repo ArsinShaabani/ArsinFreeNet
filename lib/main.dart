@@ -8,17 +8,36 @@ import 'core/constants/app_constants.dart';
 import 'core/theme/app_theme.dart';
 import 'presentation/shell/main_shell.dart';
 import 'providers/app_controller.dart';
+import 'services/desktop/windows_single_instance_service.dart';
 import 'services/desktop/windows_tray_service.dart';
 
 WindowsTrayService? _windowsTrayService;
+WindowsSingleInstanceService? _singleInstanceService;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Strict Windows Single-Instance Guard: if already running (even hidden in
+  // System Tray), bring the existing window to front and exit immediately!
+  if (!kIsWeb && Platform.isWindows) {
+    _singleInstanceService = WindowsSingleInstanceService();
+    final isPrimary = await _singleInstanceService!.acquireOrActivateExisting();
+    if (!isPrimary) {
+      exit(0);
+    }
+  }
+
   final controller = AppController();
   await controller.initialize();
   if (!kIsWeb && Platform.isWindows) {
     _windowsTrayService = WindowsTrayService(controller);
-    controller.onBeforeProcessExit = () => _windowsTrayService!.destroyTrayOnly();
+    _singleInstanceService?.setFocusHandler(
+      () => _windowsTrayService!.showWindow(),
+    );
+    controller.onBeforeProcessExit = () async {
+      await _singleInstanceService?.dispose();
+      await _windowsTrayService?.destroyTrayOnly();
+    };
     await _windowsTrayService!.initialize();
   }
   runApp(ArsinFreeNetApp(controller: controller));

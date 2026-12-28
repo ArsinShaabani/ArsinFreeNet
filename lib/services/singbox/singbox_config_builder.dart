@@ -175,11 +175,15 @@ class SingBoxConfigBuilder {
     required AppSettings settings,
     required int proxyPort,
     required int apiPort,
+    String? bindInterface,
+    String? bindIpv4,
   }) {
     final outbounds = <Map<String, dynamic>>[];
     final endpoints = <Map<String, dynamic>>[];
     final idToTag = <String, String>{};
     final candidateTags = <String>[];
+    final hasBindIface = bindInterface != null && bindInterface.trim().isNotEmpty;
+    final hasBindIp = bindIpv4 != null && bindIpv4.trim().isNotEmpty;
 
     for (var i = 0; i < configs.length; i++) {
       final cfg = configs[i];
@@ -187,9 +191,14 @@ class SingBoxConfigBuilder {
       final tag = 's_$i';
       try {
         if (cfg.protocol == VpnProtocol.wireguard) {
-          endpoints.add(buildWireGuardEndpoint(cfg, tag: tag));
+          final ep = buildWireGuardEndpoint(cfg, tag: tag);
+          if (hasBindIface) ep['bind_interface'] = bindInterface.trim();
+          endpoints.add(ep);
         } else {
-          outbounds.add(buildOutbound(cfg, settings, tag: tag));
+          final out = buildOutbound(cfg, settings, tag: tag);
+          if (hasBindIface) out['bind_interface'] = bindInterface.trim();
+          if (hasBindIp) out['inet4_bind_address'] = bindIpv4.trim();
+          outbounds.add(out);
         }
         idToTag[cfg.id] = tag;
         candidateTags.add(tag);
@@ -197,7 +206,12 @@ class SingBoxConfigBuilder {
         // Skip malformed configs cleanly
       }
     }
-    outbounds.add({'type': 'direct', 'tag': 'direct'});
+    outbounds.add({
+      'type': 'direct',
+      'tag': 'direct',
+      if (hasBindIface) 'bind_interface': bindInterface.trim(),
+      if (hasBindIp) 'inet4_bind_address': bindIpv4.trim(),
+    });
     final selectorTags =
         candidateTags.isNotEmpty ? candidateTags : const ['direct'];
     outbounds.insert(0, {
@@ -207,12 +221,15 @@ class SingBoxConfigBuilder {
       'default': selectorTags.first,
     });
 
+    final directDns = parseDnsServer(tag: 'direct-dns', raw: settings.directDns);
+    if (hasBindIface) {
+      directDns['bind_interface'] = bindInterface.trim();
+    }
+
     final map = <String, dynamic>{
       'log': {'level': 'error', 'timestamp': false},
       'dns': {
-        'servers': [
-          parseDnsServer(tag: 'direct-dns', raw: settings.directDns),
-        ],
+        'servers': [directDns],
         'final': 'direct-dns',
         'strategy': 'prefer_ipv4',
       },
